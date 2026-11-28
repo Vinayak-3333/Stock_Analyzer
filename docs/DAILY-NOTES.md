@@ -56,6 +56,71 @@ future you) can pick up without re-deriving context.
 | [DN-34](#dn-34) | 2026-10-30 | `raw_ohlcv` stays Yahoo; labels take NSE's bhavcopy first, gap-filled each run |
 | [DN-35](#dn-35) | 2026-10-30 | Date bhavcopy rows by the file's `DATE1`, never the URL |
 | [DN-36](#dn-36) | 2026-11-06 | Sector factor: per-stock sector-index momentum vs NIFTY; crude/rupee rules keyed on the regime's trend strings |
+| [DN-37](#dn-37) | 2026-11-28 | Derive a sector index from NSE's sector/industry when NSE gives none; NSE's own index always wins |
+
+---
+
+## 2026-11-28
+
+Closed the open option from 11-06: stocks with no sectoral index now get
+one derived from NSE's classification (`5e2f3ef`), verified on the lab.
+
+### Shipped
+- **`_resolve_sector_index`** (`core/pipeline.py`): NSE's own
+  `pdSectorInd` wins when it is a real sector; otherwise the index comes
+  from `(sector, industry)` splits, then sector-wide maps, then
+  sector-rest maps. The reason string names the index and tags it
+  `mapped` when derived (`hybrid.py`). Lab classification data: 707 of
+  the 1,059 stocks without an index now get one.
+- Lab pinned to `5e2f3ef` in `2f1228f`.
+
+### Found
+- **The pin wasn't live at first.** Run 43 (11-27 15:34 cron) and the
+  first check job `sector-check-4` ran on `972bc3f`: the pin was pushed
+  but not `git pull` + `apply -k`'d on the VM. Check the deployed image
+  (`get deploy … -o jsonpath=…image`) before reading a check run.
+  `sector-check-4` left no run row of its own. Assumed (not verified)
+  that the rollout restarted the backend before or during its run.
+- **Lab run 12 (`sector-check-5`, run id 44, 11-28 22:24–22:27 IST, on
+  `5e2f3ef`) verifies DN-37**: 400/1,951 in ~3 min, no errors. Compared
+  with run 43:
+  - stocks on the neutral sector score (58): **247 → 86**
+  - sector reasons in top-5 lists: **68 → 209, of which 104 `mapped`**
+    (a lower bound: only the top 5 reasons are stored)
+  - largest mapped groups: CHEMICALS 29, PHARMA 18, AUTO 13, IT 11,
+    CAPITAL MARKETS 8, REALTY 6, INDIA DEFENCE 5. No unknown index name
+    showed up, so every map target matched an `allIndices` name.
+  - signals BUY 43 → 33, SELL 91 → 85, HOLD 25 → 39. Not attributable to
+    DN-37 alone: run 44 is on a different (non-trading) day and NIFTY 50's
+    1-month change was +12.8% (run 11: +8.8%). Of the indices the log line
+    prints, only BANK (+16.2) and FMCG (+14.8) beat it; FIN SERVICES,
+    REALTY and CAPITAL MARKETS also beat it per the reasons, but the log
+    doesn't print them. The score at 43 grew 31 → 131 as many sectors lag.
+    Judgment: consistent with a large-cap-led month, not a bug.
+- `Index 1m change` logs twice per run (22:24:02 in Tier 2, 22:27:07
+  after it, presumably the market-conditions call re-reading `allIndices`).
+  Harmless; an extra cached call at most.
+
+### Decisions
+#### <a id="dn-37"></a>DN-37 — Derive a sector index from NSE's classification
+- **Why now:** ~74% of the shortlist had no real sector index (blank or a
+  broad index after DN-36), so the 10% sector factor was neutral for most
+  stocks: run 43 had 247 of 400 on one value.
+- **NSE's own index always wins**, even when it looks wrong (Capital
+  Goods → NIFTY METAL). This only fills gaps; it doesn't overrule NSE.
+- **Left neutral on purpose:** Capital Goods outside defence (the nearest
+  index, NIFTY INDIA MANUFACTURING, mixes autos, pharma and metals),
+  Textiles, commercial services, Forest Materials, Telecom, Diversified,
+  Utilities and non-cement building materials. There is no honest sector
+  index for these, and a wrong index is worse than neutral.
+- The mapping was reviewed against the lab's 1,427 classified stocks.
+  Every target is a live `allIndices` name, and run 12 confirmed it.
+
+### Open
+- The neutral sector score is 58, not 50. Unverified guess: one of the
+  breadth/crude/rupee rules shifts every stock together. Check which rule
+  (or whether the base isn't 50) in `sector_score` when convenient.
+- Seven removed tables are still in the lakes (carried over from 11-06).
 
 ---
 
@@ -180,6 +245,7 @@ then cleared four small carried-over items.
   with `kubectl apply -k deploy/k8s/lab` once the pin was on `alt-approach`.
 - Option: derive a sector index from NSE's `sector` field for the ~270 of
   400 stocks with no real sector index (they're neutral today).
+  **Done** — DN-37, verified in run 12 (2026-11-28).
 - **Every score moves** on the next deep run (the sector factor is 10%,
   and it was +15 for everyone). Verify on the lab: sector factors spread
   instead of all 65; the `Sector beat/lagged NIFTY` reasons appear; no
