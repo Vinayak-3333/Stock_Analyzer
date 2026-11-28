@@ -342,12 +342,17 @@ def sector_score(market: dict, symbol_sector: str = "") -> tuple[float, list[str
     crude_regime    = str(market.get("crude_regime") or "STABLE").upper()
     usdinr_trend    = str(market.get("usdinr_trend") or "STABLE").upper()
 
+    # Which index the momentum came from; "mapped" = derived from NSE's
+    # sector/industry because NSE gave the stock no sectoral index (DN-37).
+    index_name = market.get("sector_index")
+    via = f", {index_name}{' mapped' if market.get('sector_index_derived') else ''}" if index_name else ""
+
     # Sector momentum (how sector is doing vs market)
-    if sector_momentum > 3:    score += 15; reasons.append(f"+15: Sector beat NIFTY by {sector_momentum:.1f}pp (1m)")
-    elif sector_momentum > 1:  score += 7;  reasons.append(f"+7: Sector beat NIFTY by {sector_momentum:.1f}pp (1m)")
+    if sector_momentum > 3:    score += 15; reasons.append(f"+15: Sector beat NIFTY by {sector_momentum:.1f}pp (1m{via})")
+    elif sector_momentum > 1:  score += 7;  reasons.append(f"+7: Sector beat NIFTY by {sector_momentum:.1f}pp (1m{via})")
     elif sector_momentum > 0:  score += 3
-    elif sector_momentum < -3: score -= 15; reasons.append(f"-15: Sector lagged NIFTY by {-sector_momentum:.1f}pp (1m)")
-    elif sector_momentum < -1: score -= 7;  reasons.append(f"-7: Sector lagged NIFTY by {-sector_momentum:.1f}pp (1m)")
+    elif sector_momentum < -3: score -= 15; reasons.append(f"-15: Sector lagged NIFTY by {-sector_momentum:.1f}pp (1m{via})")
+    elif sector_momentum < -1: score -= 7;  reasons.append(f"-7: Sector lagged NIFTY by {-sector_momentum:.1f}pp (1m{via})")
     elif sector_momentum < 0:  score -= 3
 
     # Market breadth

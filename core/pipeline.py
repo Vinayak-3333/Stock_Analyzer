@@ -416,21 +416,86 @@ _BROAD_INDEX = re.compile(
 )
 
 
-def _sector_momentum(quote: dict, regime: dict | None) -> float | None:
+# NSE leaves ~74% of stocks without a sectoral index (`pdSectorInd` blank or
+# a broad index). For those, the index is derived from NSE's own `sector` /
+# `industry` classification. Mapping reviewed 2026-11-28 against the lab's
+# 1,427 classified stocks (DN-37); every target is a live `allIndices` name.
+# Deliberately unmapped (neutral): Capital Goods outside defence — the closest
+# index, NIFTY INDIA MANUFACTURING, mixes autos, pharma and metals — and
+# Textiles, commercial services, Forest Materials, Telecom, Diversified,
+# Utilities and non-cement building materials, which have no sector index.
+_SECTOR_TO_INDEX = {
+    "Automobile and Auto Components": "NIFTY AUTO",
+    "Chemicals": "NIFTY CHEMICALS",
+    "Construction": "NIFTY INFRASTRUCTURE",
+    "Consumer Durables": "NIFTY CONSUMER DURABLES",
+    "Fast Moving Consumer Goods": "NIFTY FMCG",
+    "Information Technology": "NIFTY IT",
+    "Media Entertainment & Publication": "NIFTY MEDIA",
+    "Metals & Mining": "NIFTY METAL",
+    "Oil Gas & Consumable Fuels": "NIFTY OIL & GAS",
+    "Power": "NIFTY ENERGY",
+    "Realty": "NIFTY REALTY",
+}
+# (sector, industry) splits; checked before the sector-wide fallback below.
+_INDUSTRY_TO_INDEX = {
+    ("Capital Goods", "Aerospace & Defense"): "NIFTY INDIA DEFENCE",
+    ("Construction Materials", "Cement & Cement Products"): "NIFTY CEMENT",
+    ("Consumer Services", "Leisure Services"): "NIFTY INDIA TOURISM",
+    ("Financial Services", "Banks"): "NIFTY BANK",
+    ("Financial Services", "Capital Markets"): "NIFTY CAPITAL MARKETS",
+    ("Healthcare", "Pharmaceuticals & Biotechnology"): "NIFTY PHARMA",
+    ("Services", "Transport Services"): "NIFTY TRANSPORTATION & LOGISTICS",
+    ("Services", "Transport Infrastructure"): "NIFTY TRANSPORTATION & LOGISTICS",
+}
+# Rest of a sector once its industry splits are checked.
+_SECTOR_REST_TO_INDEX = {
+    "Consumer Services": "NIFTY INDIA CONSUMPTION",
+    "Financial Services": "NIFTY FINANCIAL SERVICES EX-BANK",
+    "Healthcare": "NIFTY HEALTHCARE INDEX",
+}
+
+
+def _resolve_sector_index(quote: dict) -> tuple[str | None, bool]:
     """
-    The stock's sector index 1-month return minus NIFTY 50's, in percentage
-    points — or None (neutral) when the stock has no sectoral index or NSE's
-    live indices were unavailable. Each stock gets its own sector's number;
-    the old input was the all-sector average, identical for every stock.
+    (index, derived) for a stock. NSE's own sectoral index wins whenever it
+    is a real sector (kept even when it looks odd, e.g. Capital Goods →
+    NIFTY METAL: that is NSE's data, and this only fills gaps). Otherwise
+    the index comes from the classification maps above; derived=True.
+    """
+    own = (quote.get("sector_index") or "").strip()
+    if own and not _BROAD_INDEX.match(own):
+        return own, False
+    sector = (quote.get("sector") or "").strip()
+    industry = (quote.get("industry") or "").strip()
+    derived = (
+        _INDUSTRY_TO_INDEX.get((sector, industry))
+        or _SECTOR_TO_INDEX.get(sector)
+        or _SECTOR_REST_TO_INDEX.get(sector)
+    )
+    return derived, bool(derived)
+
+
+def _sector_momentum(quote: dict, regime: dict | None) -> tuple[float | None, str | None, bool]:
+    """
+    (momentum, index, derived): the stock's sector index 1-month return minus
+    NIFTY 50's, in percentage points — momentum None (neutral) when the stock
+    has no sector index or NSE's live indices were unavailable. Each stock
+    gets its own sector's number; the old input was the all-sector average,
+    identical for every stock.
     """
     changes = (regime or {}).get("index_change_1m") or {}
-    index = quote.get("sector_index")
-    if not index or _BROAD_INDEX.match(index) or index not in changes or "NIFTY 50" not in changes:
-        return None
-    return round(changes[index] - changes["NIFTY 50"], 2)
+    index, derived = _resolve_sector_index(quote)
+    if not index or index not in changes or "NIFTY 50" not in changes:
+        return None, None, False
+    return round(changes[index] - changes["NIFTY 50"], 2), index, derived
 
 
-def _score_inputs(features: dict, quote: dict, market: dict, sector_momentum: float | None = None) -> tuple[dict, dict, dict, dict, dict, dict]:
+def _score_inputs(
+    features: dict, quote: dict, market: dict,
+    sector: tuple[float | None, str | None, bool] = (None, None, False),
+) -> tuple[dict, dict, dict, dict, dict, dict]:
+    sector_momentum, sector_index, sector_index_derived = sector
     technical = _technical_inputs(features)
     fundamental = {
         "roe": features.get("f_roe"),
@@ -479,6 +544,8 @@ def _score_inputs(features: dict, quote: dict, market: dict, sector_momentum: fl
         # Not features["sector_score"]: that is a 0–100 score, which the
         # rule read as a % momentum (always > 3, so +15 for every stock).
         "sector_momentum": sector_momentum,
+        "sector_index": sector_index,
+        "sector_index_derived": sector_index_derived,
         "breadth_pct": features.get("r_breadth_pct"),
         "crude_regime": features.get("r_crude_regime"),
         "usdinr_trend": features.get("r_usdinr_trend"),
