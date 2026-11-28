@@ -94,7 +94,7 @@ for h in (5, 10, 20):
         corrected_hit=(a, lambda x: (x > 0).mean() * 100))
     print(g.round(2).to_string())
     top = sub.assign(diff=diff).nlargest(10, "diff")[["symbol", "d", "price", "signal", l, a]]
-    print(top.round(2).to_string(index=False))
+    print(top.round({"price": 2, l: 2, a: 2}).to_string(index=False))
 
 print("\n=== entry price vs NSE closes, by UTC hour of scoring (03 = 09:15 IST, 10 = 15:30 IST)")
 df["eq_prev"] = (df.price - df.prev_close).abs() < 0.005

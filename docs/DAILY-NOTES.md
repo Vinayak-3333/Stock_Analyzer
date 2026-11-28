@@ -60,6 +60,61 @@ future you) can pick up without re-deriving context.
 
 ---
 
+## 2026-11-29
+
+Audited the forward-return labels (`core/backtest/labels.py`) on the lab
+lake for split/bonus corruption. No code change yet — measuring first.
+
+### Found (verified on lab data unless marked)
+- **Splits/bonus issues do corrupt labels.** Entry (`score_history.price`,
+  NSE live) and exit (bhavcopy close) are both unadjusted; nothing adjusts
+  them. KMEW 1:5 on 11-06: stored 5d **−78.5%**, real ≈ **+7.5%**.
+  CONCORDBIO 1:2 on 11-04: −48.3% vs ≈ +3.4%.
+- **NSE's bhavcopy `prev_close` is NOT adjusted on ex-dates** (KMEW,
+  CONCORDBIO), so it can't detect corporate actions. CCAVENUE (10×,
+  10-19) was the exception. Two earlier detectors built on that premise
+  were wrong and were discarded.
+- **Working detector:** step in Yahoo(adjusted)/NSE(unadjusted) close.
+  Found 15 steps / 12 symbols: 7 clean (AASTHA, BLSE, BUILDPRO,
+  CONCORDBIO, JSWDULUX, KMEW, MOLDTKPAC), 3 self-cancelling pairs
+  (BANSALWIRE, BONLON, SHIVAMAUTO — judgment: Yahoo glitches), 2 drops
+  on the last date (GEOJITFSL, SOLARWORLD — unknown). A fix must accept
+  only non-reversing steps. Blind where Yahoo has no rows (PASHUPATI
+  −58% on 11-13 unexplained — needs NSE corporate-actions check).
+- **Impact is small in aggregate:** labels off >10pp: 10 (5d), 7 (10d),
+  2 (20d); IC and signal averages move ≤0.05pp. Severity **medium**, not
+  high as first judged.
+- **Bigger unknown: 9–11% of stored labels ≠ a bhavcopy-only recompute**
+  (e.g. GFLLIMITED +0.5 vs +18.8, OAL −12.0 vs +6.4, not splits). Cause
+  unverified: Yahoo-fill rows, or labels frozen (COALESCE) before
+  `backfill_bhavcopy` completed sessions. `diag/label_mismatch.py`
+  written to decide.
+- **Morning-run horizon bias:** 09:15 entries are intraday (7.2% are
+  still the previous close), but counting starts the next session, so a
+  "5d" morning label spans ~5.9 sessions vs ~5 for 15:30 runs (estimate).
+  Late-night lab runs are correct only because `scored_at` is UTC.
+- **Duplicates:** 12,244 5d rows = 8,634 unique symbol-days (two runs a
+  day + ~2,700 lab test-run rows), and windows overlap — effective sample
+  is much smaller than n.
+- One session between 11-06 and 11-09 is missing from `raw_bhavcopy`
+  (~875 stocks' 11-09 `prev_close` ≠ 11-06 close). Assumed, not
+  verified: the Muhurat session (Sun 11-08) dropped by DN-35's
+  weekend filter. Missing weekdays 10-02, 10-20, 11-10, 11-24 look like
+  holidays — verify against NSE's 2026 list.
+- **Outside the label question, flag:** at 5d/10d, BUY averaged −1.25% /
+  −1.90% with 39–41% hit rate, below HOLD and SELL; composite IC −0.08 /
+  −0.12 (20d +0.12, no BUY rows). Low–moderate confidence (one regime,
+  overlapping samples). Revisit after labels are fixed.
+
+### Open
+- Uncommitted: `deploy/k8s/lab/diag/label_mismatch.py` (new) and
+  `label_impact.py` (warning fix). User will commit/push and run later.
+- Then one fix to `labels.py` covering splits, the mismatch cause, the
+  morning horizon and lab-run exclusion; existing labels must be
+  recomputed (COALESCE never overwrites).
+
+---
+
 ## 2026-11-28
 
 Closed the open option from 11-06: stocks with no sectoral index now get
