@@ -118,10 +118,13 @@ def _adjustment_steps(bhav: pd.DataFrame, yh: pd.DataFrame) -> dict[str, tuple[n
        2026-11-29: BANSALWIRE x0.2 then x5 ten sessions later, SHIVAMAUTO,
        SMLMAH, BONLON. A fixed look-around window can't catch these; they
        last 7–10+ sessions.
-    3. What remains must persist: the latest level equals the level after
-       the step plus any later accepted steps.
+    3. What remains must persist: every observation from the step to the
+       next candidate stays within STEP_THRESHOLD/2 of the new level. Real
+       actions are flat to the paisa (Yahoo's .NS close = NSE's); BONLON's
+       0.8927 block for 11-16..11-23, back to 1.0 on 11-25, is not.
 
-    Blind spot: a glitch in the last few sessions that hasn't reversed yet.
+    Blind spots: a glitch in the last few sessions that hasn't reversed
+    yet; a one-day glitch right after a real action drops its correction.
 
     The factor exp(step) multiplies an unadjusted price after the ex-date
     back onto the pre-ex-date basis (KMEW 1:5 → 5.0).
@@ -156,9 +159,12 @@ def _adjustment_steps(bhav: pd.DataFrame, yh: pd.DataFrame) -> dict[str, tuple[n
                     keep[a] = keep[b] = False
         cand = [c for c, k in zip(cand, keep) if k]
 
-        end = np.median(lr[-3:])
-        accepted = [c for n, c in enumerate(cand)
-                    if abs(end - (c[2] + sum(x[1] for x in cand[n + 1:]))) < STEP_THRESHOLD / 2]
+        # Every observation after the step, up to the next one, must hold
+        # the new level — a median let BONLON's 6-day block (reverting on
+        # its last Yahoo row) through.
+        bounds = [c[0] for c in cand[1:]] + [len(lr)]
+        accepted = [c for c, j in zip(cand, bounds)
+                    if np.max(np.abs(lr[c[0]:j] - c[2])) < STEP_THRESHOLD / 2]
         if accepted:
             out[sym] = (np.array([dates[c[0]] for c in accepted], dtype="datetime64[ns]"),
                         np.array([c[1] for c in accepted]))

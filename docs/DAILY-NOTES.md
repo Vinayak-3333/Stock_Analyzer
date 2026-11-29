@@ -193,6 +193,16 @@ the test, on a lake copy, before deploy.
   Then crashed in the second-pass `backfill_labels`: ambiguous column in
   the COALESCE update — would have failed every backfill after deploy.
   Fixed (`score_history.` prefix).
+- Dry run 3 (lab): **clean** — second pass added=0 changed=0, NaN 0;
+  same recompute numbers as run 2. BONLON ratio dump: exactly 1.0000
+  09-15..11-13, **0.8927 for 11-16..11-23, 1.0000 on 11-25**, no Yahoo
+  rows after. A real action shifts every earlier row and persists, so
+  this is a Yahoo glitch whose reversal sat on the last Yahoo row (too
+  recent to be a candidate) while a 3-point end median still read the
+  glitch. Persistence now needs *every* point after a step within
+  STEP_THRESHOLD/2 (real ones are flat to the paisa). Trade-off: a one-day
+  glitch just after a real split drops that correction — a missed
+  correction is the safer failure.
 - Re-run `diag/label_recompute.py` on the lab (copies the new `labels.py`
   into the pod, so it works before deploy). Expect KMEW/CONCORDBIO among
   the steps and no BANSALWIRE/BONLON/SHIVAMAUTO; second-pass added=0,
