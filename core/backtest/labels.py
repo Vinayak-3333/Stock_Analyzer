@@ -60,6 +60,7 @@ FACTOR_KEYS = ("fundamental", "technical", "institutional", "sentiment", "sector
 # 1 = original COALESCE-forever rules; 2 = DN-38.
 LABEL_VERSION = 2
 
+MIN_XS_GROUP = 20             # rows an entry point needs for a cross-sectional IC
 CONFIRM_SESSIONS = 2          # sessions after the exit before a label is final
 MIN_SESSION_ROWS = 500        # a bhavcopy date with fewer rows is not a session
 # Smallest corporate action worth correcting: a 1:10 bonus moves the price
@@ -351,10 +352,27 @@ def compute_factor_ic(days: int = 90, min_sample: int = 30, conn=None) -> dict[s
     score history.
 
     For each horizon (5/10/20 trading days):
-      * ``ic``          — Spearman rank correlation of each factor sub-score
-                          (and the composite score) with the forward return.
-      * ``signals``     — per-signal sample size, mean forward return,
-                          hit rate (% positive) and excess vs the universe.
+      * ``ic_cross_sectional`` — **the selection measure; read this first.**
+                          Per entry point, the Spearman IC of each factor
+                          (and the composite) against the returns of stocks
+                          scored at that same moment; reported as the mean
+                          over entry points and the % of them above zero.
+      * ``ic``          — pooled Spearman IC over every row at once. Kept for
+                          continuity, but it mixes selection with **market
+                          timing**: the regime multiplier and market-wide
+                          inputs (FII/DII, sector momentum) move every score
+                          on a day together, so a high-score day followed by
+                          a falling market drags it negative even when each
+                          day's ranking was right (2026-11-29: pooled 5d
+                          −0.090 vs cross-sectional +0.021).
+      * ``timing_corr`` — correlation, across entry points, of the average
+                          score with the universe's forward return. Strongly
+                          negative = the pooled ``ic`` is a timing artefact.
+      * ``signals``     — per-signal sample size, mean forward return, hit
+                          rate, excess vs the whole-window universe, and the
+                          excess / hit rate vs stocks scored the **same** entry
+                          point (``excess_vs_same_day_pct``), which strips out
+                          when the signal was issued.
 
     One row per symbol per entry point (IST date + before/after the close):
     the latest wins. Overlapping windows (consecutive days' 20d labels share
@@ -390,6 +408,12 @@ def compute_factor_ic(days: int = 90, min_sample: int = 30, conn=None) -> dict[s
         "rows_before_dedup": rows_before_dedup,
         "label_version": LABEL_VERSION,
         "min_sample": int(min_sample),
+        "how_to_read": (
+            "ic_cross_sectional = stock selection (did higher scores beat "
+            "lower ones scored at the same time). ic = pooled, mixes in "
+            "market timing; trust it only when timing_corr is near 0. "
+            "Windows overlap, so the independent sample is far smaller than n."
+        ),
         "horizons": {},
     }
     if df.empty:
@@ -418,22 +442,46 @@ def compute_factor_ic(days: int = 90, min_sample: int = 30, conn=None) -> dict[s
             if ic is not None:
                 ics["composite" if key == "score" else key] = round(ic, 4)
 
+        # Cross-sectional view: one group per entry point.
+        ep_keys = ["_day", "_post_close"]
+        sub["_excess"] = sub[col] - sub.groupby(ep_keys)[col].transform("mean")
+        groups = [g for _, g in sub.groupby(ep_keys) if len(g) >= MIN_XS_GROUP]
+        ics_xs: dict[str, Any] = {}
+        for key in (*FACTOR_KEYS, "score"):
+            vals = [v for v in (_spearman(g[key], g[col]) for g in groups) if v is not None]
+            if vals:
+                ics_xs["composite" if key == "score" else key] = {
+                    "mean": round(float(np.mean(vals)), 4),
+                    "pct_positive": round(float(np.mean([v > 0 for v in vals]) * 100), 1),
+                    "entry_points": len(vals),
+                }
+
+        by_ep = sub.groupby(ep_keys).agg(avg_score=("score", "mean"), univ=(col, "mean"))
+        timing = by_ep["avg_score"].corr(by_ep["univ"]) if len(by_ep) >= 3 else None
+        timing = None if timing is None or pd.isna(timing) else round(float(timing), 3)
+
         universe_mean = float(sub[col].mean())
         signals: dict[str, Any] = {}
         for sig, grp in sub.groupby("signal"):
             rets = grp[col]
             signals[str(sig)] = {
                 "n": int(len(grp)),
+                "entry_points": int(grp.groupby(ep_keys).ngroups),
                 "avg_return_pct": round(float(rets.mean()), 3),
                 "hit_rate_pct": round(float((rets > 0).mean() * 100), 1),
                 "excess_vs_universe_pct": round(float(rets.mean()) - universe_mean, 3),
+                "excess_vs_same_day_pct": round(float(grp["_excess"].mean()), 3),
+                "hit_rate_vs_same_day_pct": round(float((grp["_excess"] > 0).mean() * 100), 1),
             }
 
         report["horizons"][f"{h}d"] = {
             "n": int(len(sub)),
+            "entry_points": int(len(by_ep)),
             "reliable": bool(len(sub) >= min_sample),
             "universe_avg_return_pct": round(universe_mean, 3),
+            "ic_cross_sectional": ics_xs,
             "ic": ics,
+            "timing_corr": timing,
             "signals": signals,
         }
 
