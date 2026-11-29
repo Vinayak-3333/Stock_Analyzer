@@ -166,8 +166,10 @@ function ScoreBar({ score, signal }) {
         <div className="score-bar-bg">
           <div className="score-bar-fill" style={{
             width:`${score}%`,
-            background:`linear-gradient(90deg, ${color}99, ${color})`,
-            boxShadow:`0 0 6px ${color}66`,
+            // color is a CSS variable, so hex-alpha suffixes (`${color}99`) are
+            // invalid CSS and the whole fill was dropped; color-mix works on vars.
+            background:`linear-gradient(90deg, color-mix(in srgb, ${color} 60%, transparent), ${color})`,
+            boxShadow:`0 0 6px color-mix(in srgb, ${color} 40%, transparent)`,
           }} />
         </div>
       </div>

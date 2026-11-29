@@ -122,6 +122,10 @@ column — DuckDB can refuse `ALTER TABLE` on a table with an index, and
   score bands no bull-regime BUY was green. Side effects: SELL is always
   red (was grey for 26–39), HOLD always grey (was blue for 55–59). Factor
   bars keep the score bands — factor values are regime-independent.
+- Lab screenshot confirmed the colours, and showed the **score bars had no
+  fill at all** — pre-existing since `1df9326`: `ScoreBar` appended hex
+  alpha (`${color}99`) to a CSS variable, giving `var(--green)99`, so the
+  browser dropped the background. Fixed with `color-mix()`.
 - Revisit removing or shrinking the regime effect once labels span more
   than one regime flip.
 
