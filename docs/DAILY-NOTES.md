@@ -192,6 +192,28 @@ deployed until `diag/dn42_dryrun.py` is reviewed.**
 - User: backtest **all** technical rules before changing the factor —
   `diag/technical_backtest.py` (rules as the code actually scores them,
   plus an intended 100-scale RS vs the universe median, labelled).
+
+### Technical backtest result (`technical_backtest.py`, 250 days, 1,512 liquid symbols)
+Daily xs IC of each rule's points, 5 / 10 / 20 sessions (fact):
+- **Whole technical score as coded: +0.005 / +0.008 / +0.007, t < 0.4 — no
+  edge at 25% weight.** Without the 3 oversold rules it gets slightly
+  *worse* (≈ 0) — correction: the oversold rules are not what hurts.
+- Wrong-signed: **MACD −0.015 / −0.014 / −0.022** (34–39% days positive, t
+  −2.0 / −0.9 / −3.0), ROC −0.017 / −0.015 / −0.012, HH/HL −0.011..−0.015.
+- Right-signed: **volume +0.005 / +0.014 / +0.017** (t 2.7 / 2.4 at 10/20,
+  both halves), **ATR penalty +0.036 / +0.031 / +0.021** (t 1.9 / 1.5),
+  oversold +0.002..+0.012 (t < 1).
+- ADX / SMA cross / intended RS: only 50–144 days (SMA200 needs history
+  the lake lacks) — not judgeable. Breakout fires 1% — irrelevant.
+- Judgment: momentum rules point the wrong way at 5–20 sessions
+  (short-term reversal, small/mid-cap universe — interpretation, one year);
+  39 tests → ~2 |t| > 2 expected by chance; MACD and volume hold in both
+  halves → moderate confidence.
+- **Structural finding:** with absolute BUY/SELL cut-offs, BUY count is
+  driven by level constants (regime ×1.10, FII/DII +2.85 [DN-42 held], RS
+  bug −2.0, sector neutral 58 → +0.8). Each fix swings BUY by dozens while
+  the within-day ranking — the only measured skill — is untouched.
+  Cross-sectional (rank-based) signals would be immune to all of them.
 - `volume_ratio` also uses today's partial bar vs the 20-day mean, so
   09:15 runs read "low volume" everywhere (technical −; same root cause).
 - APLAPOLLO −28.9% in 5d as BUY: real or data artefact — unverified.
