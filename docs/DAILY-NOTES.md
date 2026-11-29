@@ -121,8 +121,18 @@ User's calls, 2026-11-30:
   ILLIQUID flag / `is_tradeable` (was today's shares vs 100k).
 - Unverified: Yahoo volumes vs NSE's own.
 
+### Final dry run (₹1 Cr rule, run 48) — released
+- Sanity 0/400 again. ILLIQUID 63 (was 13 on today's volume, 85 on
+  shares). WATCH→SELL 13 (was 35); no large cap disqualified.
+- SELL 79 → 69, BUY 40 → 51–53; **79/400 signals change**.
+- Low ≠ high bound for 2 stocks (EICHERMOT WATCH 67.3 vs BUY): decided by
+  whether its headlines still hit the tightened words — unknown until live.
+- **Signal series break on the deploy date of this change**: BUY/SELL hit
+  rates across it mix two rule sets; within-day IC is unaffected.
+- Judgment: more BUYs from a model with no demonstrated edge — the email
+  caveat stays as is.
+
 ### Open
-- Final dry run of the ₹1 Cr rule (`dn41_dryrun.py`, updated) → deploy.
 - Risk engine flags pledge > 30% while risk_score disqualifies > 50% —
   inconsistent thresholds, not addressed.
 - `volume_ratio` also uses today's partial bar vs the 20-day mean, so
