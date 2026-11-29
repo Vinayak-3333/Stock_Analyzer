@@ -216,7 +216,21 @@ the test, on a lake copy, before deploy.
   2026-11-29 01:51:41: `Labels recomputed under version 2`, counts
   identical to dry run 4 (5d 12,294 → 11,100; 10d 8,287 → 7,104; 20d
   1,525 → 741, 784 pending). Live VM not yet moved.
-- Re-check the BUY-underperforms finding on the recomputed labels.
+- **Next session, in this order** (agreed 2026-11-29):
+  1. CLAUDE.md drift: auth line still says `master` is unauthenticated
+     (wrong since DN-23); `.env.nas.example` backfill sentence (wrong since
+     DN-11); "Development happens on Windows" (now Linux dev machine, GCP
+     VMs); Deployment section is Vercel/NAS (Vercel dropped in DN-16; CI
+     builds `master` + `alt-approach`; live = GCP e2-micro + Funnel,
+     DN-21/22; lab = k3s, DN-26); `start.bat` / NAS compose as run commands.
+  2. Code: `core/pipeline.py:33-39` still backfills env from the gitignored
+     `.env.nas.example` — DN-11 removed it from `api.py` only. Delete it.
+  3. BUY underperformance: per-factor IC breakdown on the v2 labels to find
+     which factor inverts the composite at 5d/10d.
+- **Merge `alt-approach` → `master` (live VM) deferred** until the pending
+  items above are done — user's call, 2026-11-29. `alt-approach` is 46+
+  commits ahead. Confirm which branch the live VM runs before merging.
+- (folded into item 3 above) Re-check the BUY-underperforms finding on the recomputed labels.
 - HFCL/STLTECH missing from the bhavcopy; PASHUPATI −58% unexplained.
 
 ---
