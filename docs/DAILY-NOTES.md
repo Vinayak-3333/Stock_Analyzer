@@ -272,6 +272,12 @@ User's calls, 2026-11-29 night. **On `alt-approach` only, not deployed.**
   (were 12 / 12 / 5), env `EMAIL_MAX_BUY|SELL|WATCH`; cut-off sections say
   "showing N of M". Built on `master` (`92b2ece`, no DN-42/43), CI green,
   live pin `d067c04`; cherry-picked to `alt-approach`.
+- **SELL reason column** (user): `risk_score` records short disqualify
+  reasons (`illiquid ₹x Cr/day`, `pledge x%`, `mcap ₹x Cr`) → result
+  `disqualify_reasons`; SELL rows end `| DQ: …` or `| Low score: <most
+  negative reason>`. Rows from older runs show `DQ: disqualified`. Scores
+  unchanged. On `master` `3c38b76` (CI green), live pin
+  `f1f0e9d`; cherry-picked to `alt-approach`.
 - `volume_ratio` also uses today's partial bar vs the 20-day mean, so
   09:15 runs read "low volume" everywhere (technical −; same root cause).
 - APLAPOLLO −28.9% in 5d as BUY: real or data artefact — unverified.
