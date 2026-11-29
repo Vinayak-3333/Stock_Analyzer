@@ -243,7 +243,7 @@ def _write_labels(conn, labels: pd.DataFrame, overwrite: bool) -> None:
         return
     sets = ", ".join(
         f"{c} = " + (f"CASE WHEN isnan(n.{c}) THEN NULL ELSE n.{c} END" if overwrite
-                     else f"COALESCE({c}, CASE WHEN isnan(n.{c}) THEN NULL ELSE n.{c} END)")
+                     else f"COALESCE(score_history.{c}, CASE WHEN isnan(n.{c}) THEN NULL ELSE n.{c} END)")
         for c in _LABEL_COLS
     )
     conn.register("_new_labels", labels)

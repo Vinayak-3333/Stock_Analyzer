@@ -87,3 +87,11 @@ changed = sum(int(((m[col] - m[f"{col}_2"]).abs() > 1e-9).sum()
 nan_cells = c.execute("SELECT count(*) FROM score_history WHERE isnan(label_5d_return) "
                       "OR isnan(label_10d_return) OR isnan(label_20d_return)").fetchone()[0]
 print(f"\nsecond backfill: added={added} changed={changed} (both expect 0); NaN cells stored: {nan_cells} (expect 0)")
+
+# BONLON: run 2 kept a lone x0.8927 step on 2026-11-16; the 11-29 audit saw a
+# self-cancelling pair. Dump its Yahoo/NSE ratio to decide glitch vs real.
+m = bhav[bhav.symbol == "BONLON"].merge(yh[yh.symbol == "BONLON"], on=["symbol", "date"],
+                                       how="outer", suffixes=("_nse", "_y")).sort_values("date")
+m["ratio"] = (m.close_y / m.close_nse).round(4)
+print("\nBONLON Yahoo/NSE ratio by session:")
+print(m[["date", "close_nse", "close_y", "ratio"]].to_string(index=False))

@@ -180,6 +180,19 @@ the test, on a lake copy, before deploy.
   with the right factors (KMEW x5, CONCORDBIO x2, JSWDULUX x10 …) plus
   glitch pairs (fixed, see DN-38). Stored-label IC with dedup
   12,294 → 11,220 rows: 5d −0.086, 10d −0.123, 20d +0.107.
+- Dry run 2 (lab): steps now 8 — the 7 genuine + AASTHA (09-28 x2,
+  visible with the 120-day window) + **BONLON 11-16 x0.8927 still alone**
+  (partner not found; ratio dump added to decide). Recompute: 5d 12,294 →
+  11,100 (1,197 now NULL awaiting confirmation, 4,197 changed — mostly
+  the morning-horizon shift, >10pp: 33); KMEW 5d −78.5 → +3.5,
+  CONCORDBIO −48 → +3.5. 20d: 741 unchanged, 784 pending.
+  **IC on recomputed labels barely moves:** 5d −0.090, 10d −0.122; BUY
+  still worst (5d −1.31%, 38% hit; 10d −1.96%, 44%). The BUY problem is
+  not a label artefact. 20d (+0.179, n=633, ~one cohort, no BUY) is not
+  evidence either way.
+  Then crashed in the second-pass `backfill_labels`: ambiguous column in
+  the COALESCE update — would have failed every backfill after deploy.
+  Fixed (`score_history.` prefix).
 - Re-run `diag/label_recompute.py` on the lab (copies the new `labels.py`
   into the pod, so it works before deploy). Expect KMEW/CONCORDBIO among
   the steps and no BANSALWIRE/BONLON/SHIVAMAUTO; second-pass added=0,
