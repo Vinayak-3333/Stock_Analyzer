@@ -62,6 +62,58 @@ future you) can pick up without re-deriving context.
 
 ---
 
+## 2026-11-29 (close) — ranked pending list, next-session order
+
+Ranked risk first, per the working method (restate → risk first → label
+fact / judgment / assumption → ask, don't guess). Done or not, items 4 and
+the user-side actions are **as far as these notes record** — not checked.
+
+### Corrections to earlier entries today
+- "Risk's strength may be low-risk stocks holding up in a fall" is an
+  **assumption**: `risk_score` has not been read, so what it rewards is
+  unknown.
+- "~85% of BUY's underperformance is timing" holds for **5d only**
+  (−1.31% raw vs −0.22% same-day ≈ 83%); 10d is ≈ 92% (−1.96 vs −0.16).
+  Both rest on ~3–4 independent windows in one market phase: a direction,
+  not a measured share. Low confidence.
+
+### Pending, ranked
+
+| # | Item | Status (fact / judgment / unknown) | Why it matters |
+|---|---|---|---|
+| 1 | **Live emails send BUY signals with no demonstrated edge** | Fact: BUY 5d hit 38%, avg −1.31% (v2 labels, lab). Judgment: within-day edge is small (+0.02..+0.07 IC), sample thin | Real-user risk: anyone acting on the email acts on an unproven signal. Open question to the user: add an "unvalidated, low-confidence" note to the email? |
+| 2 | Live VM ~1 month behind | Fact: `master` last built 2026-10-27 (`8916899`). Assumption: live runs it — confirm with the VM check before merging | Users see old scoring (no v2 labels, names/industries, sector factor) |
+| 3 | First live run after the merge is heavy on 1 GB | Fact: full v2 label recompute, ≤45-day bhavcopy gap-fill, ≤400 `getSymbolData` calls. Judgment: OOM risk, swap the only buffer | Crash mid-run → partial/missing run, possibly a missed email. Deploy out of hours, trigger by hand, watch memory — not the 09:15 cron |
+| 4 | GCP trial ends 2027-01-23 (region move + billing upgrade) | Per notes; done or not: unknown — ask the user | Hard deadline; both VMs stop |
+| 5 | Risk factor (strongest, IC +0.12 / +0.18) not understood | Unknown what it rewards or whether it holds outside a falling market | If it is "low volatility wins in a sell-off", up-weighting it fails in the next rally. Read `risk_score`, then split its IC by phase (10-27..11-05 vs 11-06..) |
+| 6 | Neutral sector score is 58, not 50 | Fact per 2026-11-28; cause unverified | Shifts every stock ~+0.8 pts — small silent bias |
+| 7 | HFCL / STLTECH missing from the bhavcopy; PASHUPATI −58% label | Flagged; cause unknown | Possible wrong labels — data integrity |
+| 8 | Morning runs score 5–10 pts below afternoon runs | Fact (factor_ic diag [C]); cause unknown | If a 09:15 data-freshness gap, morning signals differ systematically |
+| 9 | Regime effect revisit; 7 empty tables; k8s plan steps 2–5; lab VM cost (~₹80/day); Tailscale key expiry 2027-04-24 | In notes | Low risk / housekeeping / design |
+
+### Decisions
+- **No factor reweighting on current evidence** — including boosting risk
+  or cutting fundamental. One sell-off would be overfit.
+- **Merge `alt-approach` → `master`: yes, but deploy live by hand** out of
+  market hours, first run triggered manually with memory watched.
+
+### Open questions to the user
+1. GCP region move / billing upgrade — done or still open?
+2. Email caveat for BUY signals (item 1) — user's call.
+
+### Next session, in this order
+1. Live VM check (branch, image, `free -h`) → merge to `master` → manual
+   out-of-hours deploy and first run (items 2–3).
+2. Item 1 decision.
+3. Item 4 confirmation / plan.
+4. Item 5 (read `risk_score`, phase split), then 6–8.
+
+### Suggestions
+- Rerun the IC check weekly so evidence accumulates across market
+  conditions instead of being judged once.
+
+---
+
 ## 2026-11-29 (night) — regime multiplier moved to the thresholds
 
 ### Decisions
