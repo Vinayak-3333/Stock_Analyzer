@@ -107,12 +107,22 @@ Ran `deploy/k8s/lab/diag/factor_ic.py` on a copy of the lab lake (v2 labels,
 - **No weight changes on this evidence.** Rerun once 20d labels have
   several cohorts.
 
+### Shipped (same session)
+- **`/api/factor-ic` reports selection separately from timing** (`184cbf2`):
+  per horizon `ic_cross_sectional` (mean / % positive / entry points, groups
+  ≥ `MIN_XS_GROUP` = 20 rows), `timing_corr`, `entry_points`; per signal
+  `excess_vs_same_day_pct` and `hit_rate_vs_same_day_pct`. Existing keys
+  unchanged (the label diag scripts read `ic`). No frontend reads this
+  route — only the API. Verified on a lake copy
+  (`diag/factor_ic_api_check.py`): matches `diag/factor_ic.py` exactly.
+  Lab pinned to `184cbf2`. With one 20d entry point, its `pct_positive`
+  is 0 or 100 by construction — read `entry_points` first.
+
 ### Open
 - Regime multiplier design (scales absolute scores → BUY count tracks the
   regime label, which flipped BULL near a top). Options: drop it, move it to
   the thresholds, or make signals cross-sectional. User's call.
-- `/api/factor-ic` headlines the timing-confounded pooled IC; add the
-  cross-sectional IC and same-day excess so the dashboard stops misleading.
+- ~~`/api/factor-ic` headlines the pooled IC~~ — done, `184cbf2`.
 - Split the risk factor's IC by phase (10-27..11-05 vs 11-06..).
 
 ---
