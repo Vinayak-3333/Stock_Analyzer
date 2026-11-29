@@ -32,6 +32,14 @@ df = df.drop_duplicates(["symbol", "date"])
 df["date"] = pd.to_datetime(df.date)
 print(f"raw_ohlcv: {len(df):,} rows, {df.symbol.nunique()} symbols, {df.date.min():%Y-%m-%d} .. {df.date.max():%Y-%m-%d}")
 
+# NIFTY for the RS rule exactly as the code computes it (ratio of returns
+# from the start of the frame, scaled x100 as DN-43 now does).
+import yfinance as yf
+nf = yf.download("^NSEI", start=str(df.date.min().date()), progress=False, auto_adjust=False)
+nclose = (nf["Close"].iloc[:, 0] if isinstance(nf.columns, pd.MultiIndex) else nf["Close"]).rename("nifty")
+nclose.index = pd.to_datetime(nclose.index)
+print(f"NIFTY from Yahoo: {len(nclose)} sessions")
+
 H = (5, 10, 20)
 out = []
 for sym, g in df.groupby("symbol", sort=False):
@@ -53,6 +61,8 @@ for sym, g in df.groupby("symbol", sort=False):
     f["near"] = (hi52 - c) / hi52 * 100 <= 3
     f["atrp"] = ta.volatility.AverageTrueRange(hi, lo, c, window=14).average_true_range() / c * 100
     f["ret120"] = c / c.shift(120) - 1
+    n_al = nclose.reindex(c.index).ffill()
+    f["rs_code"] = (c / c.iloc[0]) / (n_al / n_al.dropna().iloc[0]) * 100 if n_al.notna().any() else np.nan
     # weekly HH/HL over the last 4 completed weeks + the current partial week
     wk = c.resample("W").agg(["max", "min"]).dropna()
     hh = (wk["max"] > wk["max"].shift()).astype(int) + (wk["min"] > wk["min"].shift()).astype(int)
@@ -87,14 +97,20 @@ P["sma"] = np.where(d.smar.isna(), np.nan, sel([d.smar > 1.02, d.smar > 1, d.sma
 P["vol"] = sel([d.volr > 3, d.volr > 2, d.volr > 1.5, d.volr < .5], [10, 6, 3, -5], 0)
 P["rs_as_coded"] = -8                                          # ratio ~1.0 < 80, always
 P["rs_intended"] = np.where(d.rs100.isna(), np.nan, sel([d.rs100 > 130, d.rs100 > 110, d.rs100 < 80, d.rs100 < 90], [10, 5, -8, -4], 0))
+P["rs_fixed_code"] = np.where(d.rs_code.isna(), np.nan, sel([d.rs_code > 130, d.rs_code > 110, d.rs_code < 80, d.rs_code < 90], [10, 5, -8, -4], 0))
 P["breakout"] = np.where(d.near & (d.volr > 2), 15, 0)
 P["hhhl"] = sel([d.hhhl >= 3, d.hhhl >= 1], [6, 3], 0)
 P["atr"] = sel([d.atrp > 5, d.atrp > 3], [-5, -2], 0)
-rules = [c for c in P.columns if c != "rs_intended"]
+rules = [c for c in P.columns if c not in ("rs_intended", "rs_fixed_code")]
 P["TOTAL_as_coded"] = 50 + P[rules].fillna(0).sum(axis=1)
 mr = ["rsi", "bb", "stoch"]
 P["TOTAL_minus_meanrev"] = 50 + P[[r for r in rules if r not in mr]].fillna(0).sum(axis=1)
 P["TOTAL_minus_meanrev_rs_fixed"] = (P["TOTAL_minus_meanrev"] + 8 + P["rs_intended"].fillna(0))
+# DN-43 exactly as coded: MACD / ROC / HH-HL out, RS on NIFTY x100, clamp 0-100
+kept = ["rsi", "adx", "bb", "stoch", "sma", "vol", "breakout", "atr"]
+P["TOTAL_DN43"] = (50 + P[kept].fillna(0).sum(axis=1) + P["rs_fixed_code"].fillna(0)).clip(0, 100)
+P["TOTAL_DN43_no_oversold"] = (50 + P[[k for k in kept if k not in mr]].fillna(0).sum(axis=1)
+                               + P["rs_fixed_code"].fillna(0)).clip(0, 100)
 dates = np.sort(d.date.unique()); half = dates[len(dates) // 2]
 
 rows = []
@@ -114,4 +130,6 @@ for col in P.columns:
                          first_half=round(s[s.index < half].mean(), 4), second_half=round(s[s.index >= half].mean(), 4)))
 print("\nDaily cross-sectional IC of each rule's points (fires_pct = % of stock-days with non-zero points)")
 print(pd.DataFrame(rows).to_string(index=False))
+tot = P["TOTAL_DN43"]
+print(f"\nTOTAL_DN43 level: mean {tot.mean():.1f}, at 100: {(tot >= 100).mean():.1%}, at 0: {(tot <= 0).mean():.1%}")
 print("\nrs_as_coded has no variance (every stock -8): IC undefined, it only lowers every score by 2 composite points.")

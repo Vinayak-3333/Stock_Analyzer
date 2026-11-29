@@ -236,7 +236,24 @@ User's calls, 2026-11-29 night. **On `alt-approach` only, not deployed.**
   +2.85 level shift no longer changes any signal; only the missing-
   delivery +8 can. Deploying DN-43 deploys DN-42 — user to confirm.
 - Signal series breaks again (after DN-39, DN-41).
-- Dry run: `diag/dn43_dryrun.py`.
+- Dry run: `diag/dn43_dryrun.py`. First run matched 0 histories (query bug,
+  fixed `d23c756`) — it tested only ranking + DN-42. Second run (run 49):
+  - Rebuild matches production loosely: old rules on rebuilt inputs within
+    ±1 of stored technical for 22%, ±5 for 53%, median −3.5 (live bar, frame
+    length, NIFTY source) — technical numbers are approximate.
+  - Technical mean 59.6 → 65.5; rank corr old/new 0.61; new BUYs gained
+    +15..+30 technical (SOTL 70→100, APLAPOLLO 78→92). Removing ROC/MACD
+    removed the penalties on falling stocks, so the **oversold tilt grows**
+    and technical drives more of the BUY list; some stocks hit the 100 cap.
+  - Rank counts: BUY 5/10/15% → 16/32/48. Past labels (thin, old scoring):
+    top 10% by score +1.22 pp vs same day at 10d (58% hit), +0.18 pp at 5d;
+    best of 5/10/15/25%. Top-10% by rank beat old threshold BUYs at 5d
+    (+0.18 vs −0.22 pp).
+  - **Not deployed: the exact DN-43 technical combination was never
+    backtested** (only "minus oversold" variants were). Added `TOTAL_DN43`
+    (kept rules + RS vs NIFTY ×100 as coded, clamped) to
+    `technical_backtest.py`. Caveat: its RS frame expands from the lake's
+    first bar (2025-10-27) instead of production's rolling 1y.
 - `volume_ratio` also uses today's partial bar vs the 20-day mean, so
   09:15 runs read "low volume" everywhere (technical −; same root cause).
 - APLAPOLLO −28.9% in 5d as BUY: real or data artefact — unverified.
