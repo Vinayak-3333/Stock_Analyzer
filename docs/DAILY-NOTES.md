@@ -61,6 +61,62 @@ future you) can pick up without re-deriving context.
 
 ---
 
+## 2026-11-29 (late) — item 3: why BUY underperforms
+
+Ran `deploy/k8s/lab/diag/factor_ic.py` on a copy of the lab lake (v2 labels,
+10,026 deduped rows, 23 entry points 2026-10-27..11-18; 10d: 6,030 / 13).
+
+### Found
+- **The negative composite IC is market timing, not stock selection.**
+  Pooled IC (what `/api/factor-ic` reports): 5d −0.090, 10d −0.122. Within
+  each entry point the composite ranks correctly: mean cross-sectional IC
+  5d +0.021 (83% of days > 0), 10d +0.066 (100%). Across entry points,
+  avg score vs universe return correlates −0.59 (5d) / −0.73 (10d).
+- **Mechanism: the regime multiplier.** It went 1.00 → **1.10 on 11-06**,
+  right as forward universe returns turned from ~+2% to ~−2%. A ×1.10 lifts
+  every score that day, so BUY (≥75, i.e. blend ≥68.2) appears almost only
+  on 1.10 days — 485 of 488 5d BUY rows. BUY raw −1.31% (38% hit) but
+  **same-day excess only −0.22% (46%)**; at 10d −1.96% raw vs −0.16% excess
+  (55% hit). ~85% of BUY's underperformance is the day it was issued on.
+- **Per factor, cross-sectional (5d / 10d mean IC):** risk **+0.115 /
+  +0.176** (96% / 100% of days > 0, Q5−Q1 +1.5 / +2.9pp) — the only strong
+  one, at 10% weight. Sentiment +0.034 / +0.048, technical +0.012 / +0.030,
+  fundamental **−0.026 / −0.004**, institutional −0.022 / −0.024, sector ~0.
+- **Fundamental sets the ranking without predicting it:** 62–64% of the
+  blend's within-day variance (30% weight, widest spread). Leave it out and
+  cross-sectional IC rises 0.025 → 0.080 (5d), 0.071 → 0.122 (10d). It is
+  also what makes a BUY: BUYs sit +22 pts above their day on fundamental,
+  +20 on risk.
+- Institutional's pooled −0.21 / −0.31 and sector's +0.33 (10d) are almost
+  entirely day-level (cross-sectional ~0): market-wide FII/DII and sector
+  momentum move every stock together, so they act as timing inputs.
+- Unexplained: 35% of rows give no clean implied multiplier (score / blend
+  not ≈ 0.85/1.00/1.10) — likely the disqualified cap at 30, not checked.
+  Morning runs score ~5–10 pts lower than the afternoon ones on the same
+  days, and the early ones scored ~600–700 rows vs ~400.
+
+### Judgment, not proven
+- Sample is thin: ~3.5 weeks, one rally-then-fall, overlapping windows
+  (~3–4 independent 5d windows). Naive t-stats are meaningless here.
+- Fundamental near zero at 5–10d is expected — it is a months-horizon
+  factor. That is a horizon mismatch, not proof it is broken. Risk's
+  strength may be phase-specific (low-risk stocks holding up in a fall);
+  not yet split by phase.
+
+### Decisions
+- **No weight changes on this evidence.** Rerun once 20d labels have
+  several cohorts.
+
+### Open
+- Regime multiplier design (scales absolute scores → BUY count tracks the
+  regime label, which flipped BULL near a top). Options: drop it, move it to
+  the thresholds, or make signals cross-sectional. User's call.
+- `/api/factor-ic` headlines the timing-confounded pooled IC; add the
+  cross-sectional IC and same-day excess so the dashboard stops misleading.
+- Split the risk factor's IC by phase (10-27..11-05 vs 11-06..).
+
+---
+
 ## 2026-11-29 (later) — CLAUDE.md drift, last env backfill removed
 
 ### Shipped
@@ -257,7 +313,7 @@ the test, on a lake copy, before deploy.
      DN-21/22; lab = k3s, DN-26); `start.bat` / NAS compose as run commands.
   2. ~~Code~~: `core/pipeline.py:33-39` still backfills env from the gitignored
      `.env.nas.example` — DN-11 removed it from `api.py` only. Delete it.
-  3. BUY underperformance: per-factor IC breakdown on the v2 labels to find
+  3. ~~BUY underperformance~~ (done — timing via the regime multiplier, see 2026-11-29 late): per-factor IC breakdown on the v2 labels to find
      which factor inverts the composite at 5d/10d.
 - **Merge `alt-approach` → `master` (live VM) deferred** until the pending
   items above are done — user's call, 2026-11-29. `alt-approach` is 46+
