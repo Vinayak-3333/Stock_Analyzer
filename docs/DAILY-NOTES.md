@@ -61,6 +61,8 @@ future you) can pick up without re-deriving context.
 | [DN-39](#dn-39) | 2026-11-29 | Regime multiplier moves the signal thresholds, not the score; signals unchanged, score regime-neutral |
 | [DN-40](#dn-40) | 2026-11-29 | The k3s VM becomes the live host (email on, tailnet-only); old e2-micro stays as an unemailed fallback; pins from `master` only |
 | [DN-41](#dn-41) | 2026-11-29 | News never disqualifies (sentiment only, adverse whole-word phrases); Stochastic fixed; liquidity to move to rupee traded value after calibration |
+| [DN-42](#dn-42) | 2026-11-29 | Market-wide FII/DII out of the stock score; missing delivery = unknown (pending dry run) |
+| [DN-43](#dn-43) | 2026-11-29 | Rank-based signals within each run; technical drops MACD/ROC/HH-HL, RS scale fixed (pending dry run) |
 
 ---
 
@@ -158,6 +160,139 @@ User's calls, 2026-11-29 (evening):
 - **Missing delivery scored as 0% → −8** (fact): HFCL, STLTECH (the known
   bhavcopy gaps), MINDSPACE (REIT), SIGMAADV logged `del=0.0%`;
   `institutional_score` gives −8 below 25%. Missing should be unknown → 0.
+
+#### <a id="dn-42"></a>DN-42 — FII/DII out of the stock score; missing delivery = unknown
+User's calls, 2026-11-29 night. **Code on `alt-approach` only — not
+deployed until `diag/dn42_dryrun.py` is reviewed.**
+- `hybrid.institutional_score` and `features.institutional` no longer score
+  FII/DII 3-day flows (identical for every stock → shifts the list, can't
+  rank it). Stays in the market payload/email as context.
+- Delivery with no data stays `None` (neutral 40 in scoring, "—" on the
+  dashboard) instead of `0.0` (−8 "speculative").
+- Expected (judgment): on FII-buying days every stock loses ~2.85
+  composite → fewer BUYs; on FII-selling days the reverse.
+- Also queued: `diag/oversold_backtest.py` — the three mean-reversion rules
+  vs next 5/10/20-session excess returns over the lake's full raw_ohlcv
+  history, liquid universe (≥ ₹1 Cr/day). Runs inside the backend pod
+  (2.5 GiB limit shared): not during a deep run.
+
+### DN-42 dry run + oversold backtest (2026-11-29 night)
+- DN-42 dry run on run 49: sanity 0/400; 4 missing-delivery stocks get
+  +8 back (no signal change); **BUY 62 → 23** — 39 BUYs sat within ~3 pts
+  of the line and were carried by the market-wide +2.85. **User: hold
+  DN-42** (stays on `alt-approach`).
+- `oversold_backtest.py`: raw_ohlcv 2025-10-27..2026-11-27, 250 days, 1,512
+  liquid symbols, 299k stock-days. Daily xs IC: RSI +0.002..0.005, BB
+  +0.008..0.012, Stoch +0.002..0.007, combined +0.006..0.009; monthly t
+  −0.5..+0.85 — **no reliable edge**. Triple-oversold: +0.47/+0.88/+0.83 pp
+  mean excess but 48–51% hit (skewed), positive in only 7 of 13 months.
+- **New defects (fact, code):** `rs_vs_nifty` is a ratio ≈ 1.0 scored on
+  a 100-scale (`< 80 → −8`), so **every stock always gets −8 technical**
+  (−2 composite), silently (no reason text); MACD thresholds are absolute
+  rupees (±0.5); `roc_5d` compares to 4 sessions back.
+- User: backtest **all** technical rules before changing the factor —
+  `diag/technical_backtest.py` (rules as the code actually scores them,
+  plus an intended 100-scale RS vs the universe median, labelled).
+
+### Technical backtest result (`technical_backtest.py`, 250 days, 1,512 liquid symbols)
+Daily xs IC of each rule's points, 5 / 10 / 20 sessions (fact):
+- **Whole technical score as coded: +0.005 / +0.008 / +0.007, t < 0.4 — no
+  edge at 25% weight.** Without the 3 oversold rules it gets slightly
+  *worse* (≈ 0) — correction: the oversold rules are not what hurts.
+- Wrong-signed: **MACD −0.015 / −0.014 / −0.022** (34–39% days positive, t
+  −2.0 / −0.9 / −3.0), ROC −0.017 / −0.015 / −0.012, HH/HL −0.011..−0.015.
+- Right-signed: **volume +0.005 / +0.014 / +0.017** (t 2.7 / 2.4 at 10/20,
+  both halves), **ATR penalty +0.036 / +0.031 / +0.021** (t 1.9 / 1.5),
+  oversold +0.002..+0.012 (t < 1).
+- ADX / SMA cross / intended RS: only 50–144 days (SMA200 needs history
+  the lake lacks) — not judgeable. Breakout fires 1% — irrelevant.
+- Judgment: momentum rules point the wrong way at 5–20 sessions
+  (short-term reversal, small/mid-cap universe — interpretation, one year);
+  39 tests → ~2 |t| > 2 expected by chance; MACD and volume hold in both
+  halves → moderate confidence.
+- **Structural finding:** with absolute BUY/SELL cut-offs, BUY count is
+  driven by level constants (regime ×1.10, FII/DII +2.85 [DN-42 held], RS
+  bug −2.0, sector neutral 58 → +0.8). Each fix swings BUY by dozens while
+  the within-day ranking — the only measured skill — is untouched.
+  Cross-sectional (rank-based) signals would be immune to all of them.
+
+#### <a id="dn-43"></a>DN-43 — Rank-based signals; technical factor pruned
+User's calls, 2026-11-29 night. **On `alt-approach` only, not deployed.**
+- **Signals by rank within the run** (`hybrid.assign_rank_signals`):
+  disqualified → SELL (not ranked); of the rest, top `SIGNAL_BUY_PCT`
+  BUY, next `SIGNAL_WATCH_PCT` WATCH, bottom `SIGNAL_SELL_PCT` SELL, rest
+  HOLD; `score_rank_pct` per result. Placeholders 10 / 25 / 15% until the
+  user picks from the dry run. **Supersedes DN-39's regime thresholds:** a
+  constant multiplier cannot change ranks, so the regime only matters if
+  `SIGNAL_BUY_PCT_<BULL|NEUTRAL|BEAR>` differ — user's call.
+- Ranking runs after Tier 2, before the risk engine (which reads BUY), in
+  the deep run and the live refresh. **`score_history` is now written
+  after ranking** (it was written per symbol during Tier 2, i.e. the
+  pre-rank signal).
+- Technical: MACD, 5-day ROC and weekly HH/HL no longer score
+  (wrong-signed in the backtest). `rs_vs_nifty` ×100 in `_technical_inputs`
+  (was a ratio on a 100-scale → −8 for every stock).
+- **Includes the held DN-42 code** (same branch). Under rank signals its
+  +2.85 level shift no longer changes any signal; only the missing-
+  delivery +8 can. Deploying DN-43 deploys DN-42 — user to confirm.
+- Signal series breaks again (after DN-39, DN-41).
+- Dry run: `diag/dn43_dryrun.py`. First run matched 0 histories (query bug,
+  fixed `d23c756`) — it tested only ranking + DN-42. Second run (run 49):
+  - Rebuild matches production loosely: old rules on rebuilt inputs within
+    ±1 of stored technical for 22%, ±5 for 53%, median −3.5 (live bar, frame
+    length, NIFTY source) — technical numbers are approximate.
+  - Technical mean 59.6 → 65.5; rank corr old/new 0.61; new BUYs gained
+    +15..+30 technical (SOTL 70→100, APLAPOLLO 78→92). Removing ROC/MACD
+    removed the penalties on falling stocks, so the **oversold tilt grows**
+    and technical drives more of the BUY list; some stocks hit the 100 cap.
+  - Rank counts: BUY 5/10/15% → 16/32/48. Past labels (thin, old scoring):
+    top 10% by score +1.22 pp vs same day at 10d (58% hit), +0.18 pp at 5d;
+    best of 5/10/15/25%. Top-10% by rank beat old threshold BUYs at 5d
+    (+0.18 vs −0.22 pp).
+  - **Not deployed: the exact DN-43 technical combination was never
+    backtested** (only "minus oversold" variants were). Added `TOTAL_DN43`
+    (kept rules + RS vs NIFTY ×100 as coded, clamped) to
+    `technical_backtest.py`. Caveat: its RS frame expands from the lake's
+    first bar (2025-10-27) instead of production's rolling 1y.
+- **Backtest of the exact combination** (`techbt2`, 250 days): current
+  technical +0.006 / +0.008 / +0.007 → **TOTAL_DN43 +0.025 / +0.028 /
+  +0.034** (62–71% days positive, monthly t 2.45 / 1.40 / 2.48, both halves
+  positive); without oversold +0.027 / +0.034 / +0.040 (t 1.89 / 1.82 /
+  1.35); RS vs NIFTY alone (fixed) +0.023 / +0.026 / +0.034. Level mean
+  52.4, 0.3% at 100. Judgment: most of the gain is the RS bug fix (chosen
+  on logic); dropping MACD/ROC/HH-HL was selected on this data → expect
+  shrinkage. Pattern: ~1y momentum works, 5-day momentum reverses.
+  Survivorship may flatter momentum.
+- **User's calls:** BUY 10% / WATCH 25% / SELL 15% (code defaults); same
+  BUY share in all regimes (no `SIGNAL_BUY_PCT_<REGIME>` set); **remove
+  the oversold rules** (RSI / BB / Stochastic no longer score — the
+  tested `TOTAL_DN43_no_oversold`); **deploy: hold** (DN-43 + DN-42 stay
+  on `alt-approach`).
+- **Email shows more per section** (user): BUY 25 / SELL 25 / WATCH 15
+  (were 12 / 12 / 5), env `EMAIL_MAX_BUY|SELL|WATCH`; cut-off sections say
+  "showing N of M". Built on `master` (`92b2ece`, no DN-42/43), CI green,
+  live pin `d067c04`; cherry-picked to `alt-approach`.
+- **SELL reason column** (user): `risk_score` records short disqualify
+  reasons (`illiquid ₹x Cr/day`, `pledge x%`, `mcap ₹x Cr`) → result
+  `disqualify_reasons`; SELL rows end `| DQ: …` or `| Low score: <most
+  negative reason>`. Rows from older runs show `DQ: disqualified`. Scores
+  unchanged. On `master` `3c38b76` (CI green), live pin
+  `f1f0e9d`; cherry-picked to `alt-approach`.
+
+### Next session (agreed 2026-11-29, end of day)
+1. Confirm the live deploy of `f1f0e9d` (email 25/25/15 + SELL reasons) and
+   check the Mon 2026-11-30 09:15 email: "showing N of M" headers,
+   `| DQ: …` / `| Low score: …` on SELL rows, one email only.
+2. Pending verify query on the DN-41 code (news-reason rows 0, traded value
+   present, ILLIQUID ≈ under-₹1 Cr count) — on the 09:15 run.
+3. **DN-42 + DN-43 held on `alt-approach`** (FII/DII out, missing delivery
+   neutral, rank signals 10/25/15, technical: RS fixed, MACD/ROC/HH-HL and
+   oversold removed). User to say what evidence they want before deploying
+   (e.g. dry run on a trading-day run, side-by-side for a few days).
+4. Still open: GCP region move + billing before 2027-01-23 (live host now);
+   APLAPOLLO −28.9%/5d unexplained; pledge threshold mismatch (risk engine
+   30% vs scoring 50%); `docs/DEPLOYMENT.md` / `docs/k8s/PLAN.md` still call
+   the cluster a lab.
 - `volume_ratio` also uses today's partial bar vs the 20-day mean, so
   09:15 runs read "low volume" everywhere (technical −; same root cause).
 - APLAPOLLO −28.9% in 5d as BUY: real or data artefact — unverified.
