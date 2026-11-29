@@ -38,6 +38,6 @@ resources:
 #     ghcr.io/vinayak-3333/stock-analyzer-frontend:<sha>
 images:
   - name: ghcr.io/vinayak-3333/stock-analyzer-backend
-    newTag: 184cbf2766564b4e1ed799d01a02dbc2f07c2df0
+    newTag: 10f8708cc5846c90ecc8fbeeb15cd86975441f7f
   - name: ghcr.io/vinayak-3333/stock-analyzer-frontend
-    newTag: 184cbf2766564b4e1ed799d01a02dbc2f07c2df0
+    newTag: 10f8708cc5846c90ecc8fbeeb15cd86975441f7f
