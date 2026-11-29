@@ -399,7 +399,6 @@ def risk_score(stock: dict, fund: dict) -> tuple[float, list[str]]:
     pledged_pct   = _safe(fund.get("pledged_pct"), 0)
     market_cap_cr = _safe(fund.get("market_cap_cr"), 1000)
     atr_pct       = _safe(stock.get("atr_pct"), 2)
-    event_type    = stock.get("event_type")
 
     # Liquidity filter
     if avg_volume < 50000:
@@ -432,10 +431,10 @@ def risk_score(stock: dict, fund: dict) -> tuple[float, list[str]]:
     elif market_cap_cr > 5000:
         score += 4
 
-    # Fraud / regulatory event
-    if event_type in ("fraud", "regulatory"):
-        score -= 20; disqualified = True
-        reasons.append(f"-20: Governance risk: {event_type}")
+    # News events no longer touch the risk score or disqualify (DN-41): one
+    # keyword in a headline forced EICHERMOT, PNB and MCX to SELL. Hard
+    # disqualification stays on checkable data (liquidity, pledge, market
+    # cap); news counts once, in sentiment_score.
 
     # Volatility
     if atr_pct > 6:

@@ -131,13 +131,26 @@ _EVENT_KEYWORDS: dict[str, list[str]] = {
                     "q3 results", "q4 results", "annual results", "profit report"],
     "acquisition": ["acquisition", "acquires", "merger", "takeover", "buyout",
                     "stake purchase"],
-    "regulatory":  ["sebi", "rbi action", "penalty", "regulatory", "investigation",
-                    "compliance"],
+    # Adverse phrases only (2026-11-29, DN-41). Bare "sebi", "regulatory",
+    # "compliance" and "penalty" matched routine news ("SEBI approves…",
+    # "regulatory approval" for pharma, exchange/broker coverage) and fed a
+    # rule that forced large caps to SELL; bare "default" matched anything.
+    "regulatory":  ["penalty imposed", "imposes penalty", "imposed a penalty",
+                    "fined", "show cause", "show-cause", "sebi bans", "sebi bars",
+                    "barred from", "probe", "investigation into", "raid", "raids",
+                    "search operation", "enforcement directorate",
+                    "licence cancelled", "license cancelled", "rbi action"],
     "fraud":       ["fraud", "scam", "misappropriation", "embezzlement",
-                    "default", "fir filed", "arrested"],
+                    "fir filed", "fir against", "arrested", "forensic audit",
+                    "loan default", "payment default", "defaulted"],
     "dividend":    ["dividend", "bonus share", "buyback"],
     "order_win":   ["order win", "contract win", "order book", "awarded contract",
                     "new order", "wins order", "bags order"],
+}
+
+_EVENT_PATTERNS = {
+    k: re.compile(r"\b(?:" + "|".join(re.escape(w) for w in v) + r")\b")
+    for k, v in _EVENT_KEYWORDS.items()
 }
 
 
@@ -150,9 +163,10 @@ def _detect_event(headlines: List[str]) -> str:
     counts: dict[str, int] = {k: 0 for k in _EVENT_KEYWORDS}
     combined = " ".join(headlines).lower()
 
-    for event_type, keywords in _EVENT_KEYWORDS.items():
-        for kw in keywords:
-            counts[event_type] += combined.count(kw)
+    # Whole words/phrases only: a substring count matched "fined" inside
+    # "refined" and "raid" inside "afraid".
+    for event_type, pattern in _EVENT_PATTERNS.items():
+        counts[event_type] = len(pattern.findall(combined))
 
     best = max(counts, key=counts.get)  # type: ignore[arg-type]
     return best if counts[best] > 0 else "none"

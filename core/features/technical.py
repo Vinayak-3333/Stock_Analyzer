@@ -103,6 +103,7 @@ def compute_technical_features(
         "atr_pct": 0.0,
         "volume_ratio": 1.0,
         "volume_surge": False,
+        "avg_volume_20": None,
         "rs_vs_nifty": 1.0,
         "near_52w_high": False,
         "breakout_52w": False,
@@ -187,7 +188,9 @@ def compute_technical_features(
     # 8-9.  Stochastic Oscillator (%K, %D)
     # ======================================================================
     try:
-        stoch = ta.momentum.StochasticOscillator(high, low, close, window=14, smooth_d=3)
+        # `smooth_window`, not `smooth_d`: the wrong name raised on every call
+        # and the except below returned 50 for every stock (DN-41).
+        stoch = ta.momentum.StochasticOscillator(high, low, close, window=14, smooth_window=3)
         features["stoch_k"] = round(_last(stoch.stoch(), 50.0), 2)
         features["stoch_d"] = round(_last(stoch.stoch_signal(), 50.0), 2)
     except Exception:
@@ -273,6 +276,12 @@ def compute_technical_features(
         else:
             features["volume_ratio"] = 1.0
         features["volume_surge"] = bool(features["volume_ratio"] >= 1.5)
+        # Liquidity input for risk_score: mean of the last 20 COMPLETED
+        # sessions. Today's live bar is partial (minutes old at 09:15), so it
+        # is left out when present (DN-41).
+        done = volume.iloc[:-1] if df.attrs.get("live_bar") else volume
+        avg20 = done.tail(20).mean() if len(done) >= 5 else None
+        features["avg_volume_20"] = float(avg20) if avg20 is not None and avg20 == avg20 else None
     except Exception:
         logger.debug("Volume analysis failed; using defaults.", exc_info=True)
         features["volume_ratio"] = 1.0

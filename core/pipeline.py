@@ -529,7 +529,10 @@ def _score_inputs(
             v for v in (quote.get("sector"), quote.get("industry"), quote.get("basic_industry")) if v
         ),
         "market_cap_cr": features.get("f_market_cap_cr"),
-        "avg_volume": quote.get("totalTradedVolume"),
+        # 20-session average of completed sessions, not today's volume so far:
+        # at 09:15 that is minutes old and flagged most stocks ILLIQUID (DN-41).
+        # None -> risk_score's neutral default (a missed flag beats a false one).
+        "avg_volume": features.get("t_avg_volume_20"),
         "pledged_pct": features.get("f_pledged_pct"),
         "atr_pct": features.get("t_atr_pct"),
         "event_type": features.get("s_event_type"),
