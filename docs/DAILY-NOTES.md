@@ -139,6 +139,25 @@ User's calls, 2026-11-29 (evening):
 ### Open
 - Risk engine flags pledge > 30% while risk_score disqualifies > 50% —
   inconsistent thresholds, not addressed.
+- **First run on DN-41 code** (manual, 2026-11-29 20:27–20:32 IST): healthy,
+  400 in 100 s, email sent; 62 BUY / 83 SELL / 226 WATCH. Stochastic live
+  (19 / 8 / 17 on the detailed three), SELL list capped, footer fixed.
+  Verify query (signals, news-reason rows, traded value present) not yet run.
+- **BUY now tilts to falling stocks** (RRKABEL, BAJAJCON "↓ Downtrend",
+  APLAPOLLO −28.9%/5d rose to #3, LLOYDSME RSI 23): an oversold stock
+  collects RSI-oversold +12, lower-BB +12 and Stoch<20 +8 in
+  `technical_score` — three correlated readings of one fact. Fixing
+  Stochastic added the third. Proposed test: a read-only backtest of each
+  oversold rule over the lake's ~1y of daily prices (cross-sectional
+  forward returns 5/10/20d), before touching weights.
+- **Market-wide FII/DII inside the institutional factor** (fact, log +
+  code): every stock had FII_3d=11,957 / DII_3d=9,093 → +15 +4 for all →
+  +2.85 composite (+3.1 under bull) — the BUY line moves to a 65.4 blend
+  on such days. Same timing mechanism as the regime multiplier; matches
+  institutional xs IC ≈ 0 vs pooled −0.21/−0.31.
+- **Missing delivery scored as 0% → −8** (fact): HFCL, STLTECH (the known
+  bhavcopy gaps), MINDSPACE (REIT), SIGMAADV logged `del=0.0%`;
+  `institutional_score` gives −8 below 25%. Missing should be unknown → 0.
 - `volume_ratio` also uses today's partial bar vs the 20-day mean, so
   09:15 runs read "low volume" everywhere (technical −; same root cause).
 - APLAPOLLO −28.9% in 5d as BUY: real or data artefact — unverified.
