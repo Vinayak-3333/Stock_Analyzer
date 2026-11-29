@@ -212,8 +212,10 @@ the test, on a lake copy, before deploy.
   on volatile smallcaps, not corporate actions — not checked one by one.
   Note: the copy step must `rm -f` the old `/tmp/lk.duckdb.wal` first, or
   a stale WAL survives when the live lake has none.
-- Lab pinned to `bc9cb57`; after `apply -k`, check the backend log for
-  `Labels recomputed under version 2` on the first backfill.
+- **Deployed to the lab** (pin `801e17f` → images `bc9cb57`). Backend log
+  2026-11-29 01:51:41: `Labels recomputed under version 2`, counts
+  identical to dry run 4 (5d 12,294 → 11,100; 10d 8,287 → 7,104; 20d
+  1,525 → 741, 784 pending). Live VM not yet moved.
 - Re-check the BUY-underperforms finding on the recomputed labels.
 - HFCL/STLTECH missing from the bhavcopy; PASHUPATI −58% unexplained.
 
