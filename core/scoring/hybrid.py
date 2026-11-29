@@ -209,35 +209,25 @@ def technical_score(tech: dict) -> tuple[float, list[str]]:
 
 def institutional_score(inst: dict) -> tuple[float, list[str]]:
     """
-    Score based on: FII 3-day flow, DII flow, delivery %, OI buildup, PCR.
+    Score based on stock-level inputs only: delivery %, OI buildup, PCR.
+
+    Market-wide FII/DII flows were removed (DN-42): the same number for every
+    stock cannot rank stocks — it only lifted or lowered the whole list
+    together (+19 institutional for all on 2026-11-29), which is market
+    timing. They remain in the market payload / email as context.
     """
     score = 50.0
     reasons = []
 
-    fii_3d_net    = _safe(inst.get("fii_3d_net"))      # crores
-    dii_3d_net    = _safe(inst.get("dii_3d_net"))
-    fii_trend     = _safe(inst.get("fii_trend"))        # +1 / 0 / -1
     delivery_pct  = _safe(inst.get("delivery_pct_5d"), 40)
     delivery_spike= inst.get("delivery_spike", False)
     pcr           = _safe(inst.get("pcr"), 1.0)
     oi_buildup    = inst.get("oi_buildup", False)
     max_pain_dist = _safe(inst.get("max_pain_dist"))   # % distance from max pain
 
-    # FII flow (market-level, shared across all stocks)
-    if fii_3d_net > 3000:    score += 15; reasons.append(f"+15: FII net buying ₹{fii_3d_net:,.0f} Cr (3d)")
-    elif fii_3d_net > 1000:  score += 8
-    elif fii_3d_net > 0:     score += 3
-    elif fii_3d_net < -3000: score -= 15; reasons.append(f"-15: FII net selling ₹{abs(fii_3d_net):,.0f} Cr")
-    elif fii_3d_net < -1000: score -= 8
-    elif fii_3d_net < 0:     score -= 3
-
-    # DII often acts as counterbalance to FII — DII buying during FII selloff = support
-    if dii_3d_net > 2000 and fii_3d_net < 0:
-        score += 8; reasons.append(f"+8: DII absorbing FII selling (₹{dii_3d_net:,.0f} Cr)")
-    elif dii_3d_net > 1000: score += 4
-    elif dii_3d_net < -1000: score -= 5
-
-    # Stock-level delivery % (quality of price move)
+    # Stock-level delivery % (quality of price move). Missing delivery arrives
+    # as None and takes the neutral 40 above (DN-42) — it used to arrive as
+    # 0.0 and draw "-8: Low delivery (speculative move)".
     if delivery_pct > 70:    score += 12; reasons.append(f"+12: Delivery %={delivery_pct:.0f}% (institutional accumulation)")
     elif delivery_pct > 55:  score += 6
     elif delivery_pct > 40:  score += 2

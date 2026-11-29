@@ -301,8 +301,8 @@ def compute_institutional_features(
         "fii_net_3d":            0.0,
         "dii_net_3d":            0.0,
         "fii_dii_divergence":    False,
-        "delivery_pct":          0.0,
-        "delivery_5d_avg":       0.0,
+        "delivery_pct":          None,   # None = unknown, never 0.0 (DN-42)
+        "delivery_5d_avg":       None,
         "delivery_spike":        False,
         "pcr":                   None,
         "max_pain_distance_pct": None,
@@ -324,13 +324,15 @@ def compute_institutional_features(
         # so a 2,000-symbol run doesn't make 2,000 per-symbol NSE calls.
         lake_pct = _get_latest_delivery_pct(symbol)
         if lake_pct is not None:
-            today_del_pct = _safe_float(lake_pct)
+            today_del_pct = _safe_float(lake_pct, None)
         else:
             delivery_data = _fetch_delivery_safe(session, symbol)
             today_del_pct = _safe_float(
-                delivery_data.get("delivery_pct") if delivery_data else None
+                delivery_data.get("delivery_pct") if delivery_data else None, None
             )
-        features["delivery_pct"] = round(today_del_pct, 2)
+        # No data stays None (unknown). It was 0.0, which scored as a
+        # "speculative" -8 for stocks merely missing from the bhavcopy (DN-42).
+        features["delivery_pct"] = round(today_del_pct, 2) if today_del_pct is not None else None
 
         # 5-day history from lake
         hist_pcts = _get_delivery_history(symbol, days=5)
@@ -338,20 +340,18 @@ def compute_institutional_features(
         # If the lake returned results, use them; otherwise just use today
         if hist_pcts:
             # Prepend today if not already present
-            if today_del_pct > 0 and (
-                not hist_pcts or abs(hist_pcts[0] - today_del_pct) > 0.01
-            ):
+            if today_del_pct and abs(hist_pcts[0] - today_del_pct) > 0.01:
                 hist_pcts.insert(0, today_del_pct)
             avg_5d = sum(hist_pcts[:5]) / len(hist_pcts[:5])
-        elif today_del_pct > 0:
+        elif today_del_pct:
             avg_5d = today_del_pct  # only have today's data
         else:
-            avg_5d = 0.0
+            avg_5d = None
 
-        features["delivery_5d_avg"] = round(avg_5d, 2)
+        features["delivery_5d_avg"] = round(avg_5d, 2) if avg_5d is not None else None
 
         # Spike detection: today > 2× 5d average
-        if avg_5d > 0 and today_del_pct > 0:
+        if avg_5d and today_del_pct:
             features["delivery_spike"] = today_del_pct > (2.0 * avg_5d)
     except Exception as exc:
         log.warning("Delivery feature computation failed for %s: %s", symbol, exc)
@@ -439,25 +439,8 @@ def compute_institutional_score(features: dict) -> float:
 
     score = 50.0
 
-    # ── FII net flow ──────────────────────────────────────────────────────
-    fii_3d = _safe_float(features.get("fii_net_3d"))
-    if fii_3d > 500:
-        score += 12
-    elif fii_3d > 0:
-        score += 6
-    elif fii_3d < -500:
-        score -= 12
-    elif fii_3d < 0:
-        score -= 6
-
-    # ── DII domestic support ──────────────────────────────────────────────
-    dii_3d = _safe_float(features.get("dii_net_3d"))
-    if dii_3d > 500:
-        score += 6
-
-    # ── FII/DII divergence ────────────────────────────────────────────────
-    if _safe_bool(features.get("fii_dii_divergence")):
-        score += 8
+    # Market-wide FII/DII flows no longer score (DN-42): identical for every
+    # stock, so they shift the whole list instead of ranking it.
 
     # ── Delivery % ────────────────────────────────────────────────────────
     delivery = _safe_float(features.get("delivery_pct"))

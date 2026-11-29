@@ -61,6 +61,7 @@ future you) can pick up without re-deriving context.
 | [DN-39](#dn-39) | 2026-11-29 | Regime multiplier moves the signal thresholds, not the score; signals unchanged, score regime-neutral |
 | [DN-40](#dn-40) | 2026-11-29 | The k3s VM becomes the live host (email on, tailnet-only); old e2-micro stays as an unemailed fallback; pins from `master` only |
 | [DN-41](#dn-41) | 2026-11-29 | News never disqualifies (sentiment only, adverse whole-word phrases); Stochastic fixed; liquidity to move to rupee traded value after calibration |
+| [DN-42](#dn-42) | 2026-11-29 | Market-wide FII/DII out of the stock score; missing delivery = unknown (pending dry run) |
 
 ---
 
@@ -158,6 +159,21 @@ User's calls, 2026-11-29 (evening):
 - **Missing delivery scored as 0% → −8** (fact): HFCL, STLTECH (the known
   bhavcopy gaps), MINDSPACE (REIT), SIGMAADV logged `del=0.0%`;
   `institutional_score` gives −8 below 25%. Missing should be unknown → 0.
+
+#### <a id="dn-42"></a>DN-42 — FII/DII out of the stock score; missing delivery = unknown
+User's calls, 2026-11-29 night. **Code on `alt-approach` only — not
+deployed until `diag/dn42_dryrun.py` is reviewed.**
+- `hybrid.institutional_score` and `features.institutional` no longer score
+  FII/DII 3-day flows (identical for every stock → shifts the list, can't
+  rank it). Stays in the market payload/email as context.
+- Delivery with no data stays `None` (neutral 40 in scoring, "—" on the
+  dashboard) instead of `0.0` (−8 "speculative").
+- Expected (judgment): on FII-buying days every stock loses ~2.85
+  composite → fewer BUYs; on FII-selling days the reverse.
+- Also queued: `diag/oversold_backtest.py` — the three mean-reversion rules
+  vs next 5/10/20-session excess returns over the lake's full raw_ohlcv
+  history, liquid universe (≥ ₹1 Cr/day). Runs inside the backend pod
+  (2.5 GiB limit shared): not during a deep run.
 - `volume_ratio` also uses today's partial bar vs the 20-day mean, so
   09:15 runs read "low volume" everywhere (technical −; same root cause).
 - APLAPOLLO −28.9% in 5d as BUY: real or data artefact — unverified.
