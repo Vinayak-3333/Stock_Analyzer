@@ -156,9 +156,12 @@ the test, on a lake copy, before deploy.
   session 1. Removes the ~1-session stretch on morning labels and the
   UTC-date error for runs between 00:00 and 05:30 IST.
 - **Split/bonus correction** from persistent steps in log(Yahoo/NSE)
-  close: >8% (a 1:10 bonus is 9.1%), median of 3 sessions each side, and
-  the level 3–8 sessions out must agree — rejects the self-cancelling
-  glitch pairs. Applied to NSE exit prices with ex-date in (entry basis,
+  close: >8% (a 1:10 bonus is 9.1%), median of 3 sessions each side; two
+  steps that cancel are a Yahoo glitch and both are dropped; a survivor
+  must persist to the latest data. (First version used a fixed 3–8
+  session look-around; dry run 1 showed BANSALWIRE / SHIVAMAUTO / SMLMAH
+  glitches last 7–10+ sessions and slipped through. Detector now reads
+  120 days so both halves of a pair like BONLON's are visible.) Applied to NSE exit prices with ex-date in (entry basis,
   exit]. Rejected: NSE `prev_close` (not adjusted on ex-dates), NSE's
   corporate-actions API (another endpoint to keep alive; revisit for the
   Yahoo-blind cases like PASHUPATI). Dividends <8% are not corrected.
@@ -172,7 +175,12 @@ the test, on a lake copy, before deploy.
   close), latest wins. Overlapping windows remain.
 
 ### Open
-- Run `diag/label_recompute.py` on the lab (copies the new `labels.py`
+- Dry run 1 (lab): crashed writing `lake_meta` (created only by
+  `backfill_labels`; fixed) after accepting 13 steps — the 7 genuine ones
+  with the right factors (KMEW x5, CONCORDBIO x2, JSWDULUX x10 …) plus
+  glitch pairs (fixed, see DN-38). Stored-label IC with dedup
+  12,294 → 11,220 rows: 5d −0.086, 10d −0.123, 20d +0.107.
+- Re-run `diag/label_recompute.py` on the lab (copies the new `labels.py`
   into the pod, so it works before deploy). Expect KMEW/CONCORDBIO among
   the steps and no BANSALWIRE/BONLON/SHIVAMAUTO; second-pass added=0,
   changed=0, NaN=0.

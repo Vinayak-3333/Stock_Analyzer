@@ -109,11 +109,19 @@ def _adjustment_steps(bhav: pd.DataFrame, yh: pd.DataFrame) -> dict[str, tuple[n
 
     Yahoo's closes are adjusted for every later split/bonus/dividend, NSE's
     are not, so log(yahoo / nse) is flat with ~1% noise and steps on an
-    ex-date by the adjustment. A step counts only if it persists: the median
-    of the 3 sessions after differs from the 3 before by more than
-    STEP_THRESHOLD, and the level 3–8 sessions either side agrees. That
-    rejects one-day Yahoo glitches and the self-cancelling multi-day ones
-    found on BANSALWIRE / BONLON / SHIVAMAUTO.
+    ex-date by the adjustment. Three filters:
+
+    1. Candidate: the median of the 3 sessions after differs from the 3
+       before by more than STEP_THRESHOLD (rejects one-day glitches).
+    2. Two candidates that cancel (log factors sum to ~0) are a multi-day
+       Yahoo glitch, not two corporate actions — both dropped. Lab
+       2026-11-29: BANSALWIRE x0.2 then x5 ten sessions later, SHIVAMAUTO,
+       SMLMAH, BONLON. A fixed look-around window can't catch these; they
+       last 7–10+ sessions.
+    3. What remains must persist: the latest level equals the level after
+       the step plus any later accepted steps.
+
+    Blind spot: a glitch in the last few sessions that hasn't reversed yet.
 
     The factor exp(step) multiplies an unadjusted price after the ex-date
     back onto the pre-ex-date basis (KMEW 1:5 → 5.0).
@@ -130,7 +138,7 @@ def _adjustment_steps(bhav: pd.DataFrame, yh: pd.DataFrame) -> dict[str, tuple[n
     for sym, g in m[m["symbol"].isin(candidates)].groupby("symbol"):
         lr = g["lr"].to_numpy()
         dates = g["date"].to_numpy()
-        ex_dates, factors = [], []
+        cand: list[list] = []           # [index, log step, post level]
         for i in np.flatnonzero(np.abs(np.diff(lr)) > STEP_THRESHOLD) + 1:
             after = lr[i:i + 3]
             if len(after) < 2:          # too recent to tell from a glitch
@@ -139,15 +147,21 @@ def _adjustment_steps(bhav: pd.DataFrame, yh: pd.DataFrame) -> dict[str, tuple[n
             step = post - pre
             if abs(step) <= STEP_THRESHOLD or np.sign(step) != np.sign(lr[i] - lr[i - 1]):
                 continue
-            later, earlier = lr[i + 3:i + 8], lr[max(0, i - 8):max(0, i - 3)]
-            if len(later) and abs(np.median(later) - post) > STEP_THRESHOLD / 2:
-                continue
-            if len(earlier) and abs(np.median(earlier) - pre) > STEP_THRESHOLD / 2:
-                continue
-            ex_dates.append(dates[i])
-            factors.append(step)
-        if ex_dates:
-            out[sym] = (np.array(ex_dates, dtype="datetime64[ns]"), np.array(factors))
+            cand.append([i, step, post])
+
+        keep = [True] * len(cand)
+        for a in range(len(cand)):
+            for b in range(a + 1, len(cand)):
+                if keep[a] and keep[b] and abs(cand[a][1] + cand[b][1]) < STEP_THRESHOLD / 2:
+                    keep[a] = keep[b] = False
+        cand = [c for c, k in zip(cand, keep) if k]
+
+        end = np.median(lr[-3:])
+        accepted = [c for n, c in enumerate(cand)
+                    if abs(end - (c[2] + sum(x[1] for x in cand[n + 1:]))) < STEP_THRESHOLD / 2]
+        if accepted:
+            out[sym] = (np.array([dates[c[0]] for c in accepted], dtype="datetime64[ns]"),
+                        np.array([c[1] for c in accepted]))
     return out
 
 
@@ -172,7 +186,9 @@ def compute_labels(conn, scope: str = "pending") -> pd.DataFrame:
     ist = pd.to_datetime(s["scored_at"]) + _IST_OFFSET
     day = ist.dt.normalize().to_numpy(dtype="datetime64[ns]")
     minutes = (ist.dt.hour * 60 + ist.dt.minute).to_numpy()
-    since = (day.min() - np.timedelta64(30, "D")).astype("datetime64[D]").item()
+    # 120 days back: entry bases need the sessions before the first score,
+    # and the step detector needs both halves of a glitch pair.
+    since = (day.min() - np.timedelta64(120, "D")).astype("datetime64[D]").item()
 
     cal, bhav, yh = _load_prices(conn, since)
     n_cal = len(cal)
@@ -281,6 +297,7 @@ def recompute_all(conn) -> dict[str, Any]:
         }
 
     _write_labels(conn, new, overwrite=True)
+    conn.execute(_META_DDL)
     conn.execute("INSERT OR REPLACE INTO lake_meta VALUES ('label_version', ?)", [str(LABEL_VERSION)])
     conn.commit()
     return summary

@@ -57,7 +57,7 @@ print(ic_table(before))
 # Corporate actions the detector accepts (lab check: KMEW, CONCORDBIO, ... expected;
 # BANSALWIRE / BONLON / SHIVAMAUTO glitch pairs should be absent).
 s_min = c.execute("SELECT min(CAST(scored_at AS DATE)) FROM score_history").fetchone()[0]
-cal, bhav, yh = L._load_prices(c, s_min - datetime.timedelta(days=30))
+cal, bhav, yh = L._load_prices(c, s_min - datetime.timedelta(days=120))
 print(f"\nsessions: {len(cal)} ({pd.Timestamp(cal[0]).date()} .. {pd.Timestamp(cal[-1]).date()}), "
       f"last final exit = {pd.Timestamp(cal[-1 - L.CONFIRM_SESSIONS]).date()}")
 steps = L._adjustment_steps(bhav, yh)
