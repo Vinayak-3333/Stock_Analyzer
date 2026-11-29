@@ -6,7 +6,7 @@ from typing import Any
 
 from .bus import publish_event
 from .contracts import EventSeverity, EventType, PipelineStage, StockEvent
-from .store import get_previous_score, save_score_history
+from .store import get_previous_score
 
 
 def _confidence_from_result(result: dict[str, Any]) -> float:
@@ -108,7 +108,8 @@ def publish_symbol_stage_events(symbol: str, quote: dict[str, Any], features: di
             payload={"horizons": ["5d", "10d", "20d"], "label_method": "forward_return"},
         )
     )
-    save_score_history(result)
+    # score_history is written by the pipeline after rank signals are
+    # assigned (DN-43); saving here stored the pre-ranking signal.
 
 
 def publish_risk_stage_events(results: list[dict[str, Any]]) -> None:

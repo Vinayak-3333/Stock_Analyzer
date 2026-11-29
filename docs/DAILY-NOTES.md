@@ -62,6 +62,7 @@ future you) can pick up without re-deriving context.
 | [DN-40](#dn-40) | 2026-11-29 | The k3s VM becomes the live host (email on, tailnet-only); old e2-micro stays as an unemailed fallback; pins from `master` only |
 | [DN-41](#dn-41) | 2026-11-29 | News never disqualifies (sentiment only, adverse whole-word phrases); Stochastic fixed; liquidity to move to rupee traded value after calibration |
 | [DN-42](#dn-42) | 2026-11-29 | Market-wide FII/DII out of the stock score; missing delivery = unknown (pending dry run) |
+| [DN-43](#dn-43) | 2026-11-29 | Rank-based signals within each run; technical drops MACD/ROC/HH-HL, RS scale fixed (pending dry run) |
 
 ---
 
@@ -214,6 +215,28 @@ Daily xs IC of each rule's points, 5 / 10 / 20 sessions (fact):
   bug −2.0, sector neutral 58 → +0.8). Each fix swings BUY by dozens while
   the within-day ranking — the only measured skill — is untouched.
   Cross-sectional (rank-based) signals would be immune to all of them.
+
+#### <a id="dn-43"></a>DN-43 — Rank-based signals; technical factor pruned
+User's calls, 2026-11-29 night. **On `alt-approach` only, not deployed.**
+- **Signals by rank within the run** (`hybrid.assign_rank_signals`):
+  disqualified → SELL (not ranked); of the rest, top `SIGNAL_BUY_PCT`
+  BUY, next `SIGNAL_WATCH_PCT` WATCH, bottom `SIGNAL_SELL_PCT` SELL, rest
+  HOLD; `score_rank_pct` per result. Placeholders 10 / 25 / 15% until the
+  user picks from the dry run. **Supersedes DN-39's regime thresholds:** a
+  constant multiplier cannot change ranks, so the regime only matters if
+  `SIGNAL_BUY_PCT_<BULL|NEUTRAL|BEAR>` differ — user's call.
+- Ranking runs after Tier 2, before the risk engine (which reads BUY), in
+  the deep run and the live refresh. **`score_history` is now written
+  after ranking** (it was written per symbol during Tier 2, i.e. the
+  pre-rank signal).
+- Technical: MACD, 5-day ROC and weekly HH/HL no longer score
+  (wrong-signed in the backtest). `rs_vs_nifty` ×100 in `_technical_inputs`
+  (was a ratio on a 100-scale → −8 for every stock).
+- **Includes the held DN-42 code** (same branch). Under rank signals its
+  +2.85 level shift no longer changes any signal; only the missing-
+  delivery +8 can. Deploying DN-43 deploys DN-42 — user to confirm.
+- Signal series breaks again (after DN-39, DN-41).
+- Dry run: `diag/dn43_dryrun.py`.
 - `volume_ratio` also uses today's partial bar vs the 20-day mean, so
   09:15 runs read "low volume" everywhere (technical −; same root cause).
 - APLAPOLLO −28.9% in 5d as BUY: real or data artefact — unverified.

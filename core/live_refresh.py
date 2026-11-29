@@ -34,7 +34,7 @@ from core.features.regime import compute_regime_features
 from core.features.technical import compute_technical_features
 from core.lake.manager import close_lake, get_lake
 from core.risk.engine import apply_risk_to_results
-from core.scoring.hybrid import combine_factor_scores, technical_score
+from core.scoring.hybrid import assign_rank_signals, combine_factor_scores, technical_score
 
 log = logging.getLogger("stockradar.live_refresh")
 
@@ -129,6 +129,7 @@ def refresh_results(results: list[dict]) -> tuple[list[dict], dict, Optional[str
         new.update(score=final, signal=signal, factor_scores=factors, regime_multiplier=multiplier)
         refreshed.append(new)
 
+    assign_rank_signals(refreshed)          # DN-43: signals by rank, as the deep run
     refreshed = apply_risk_to_results(refreshed)
     as_of_values = [parse_nse_time(q.get("as_of")) for q in quotes.values()]
     as_of_values = [t for t in as_of_values if t]

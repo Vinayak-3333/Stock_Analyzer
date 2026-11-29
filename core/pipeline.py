@@ -55,6 +55,8 @@ from core.fetch import get_engine
 from core.lake.manager import close_lake, get_lake
 from core.lake.schema import init_schema
 from core.risk.engine import apply_risk_to_results
+from core.scoring.hybrid import assign_rank_signals
+from core.events.store import save_score_history
 from core.scoring.hybrid import calculate_final_score
 from core.events import EventSeverity, EventType, PipelineStage, StockEvent, publish_event
 from core.events.engine import publish_risk_stage_events, publish_symbol_stage_events
@@ -396,7 +398,11 @@ def _technical_inputs(features: dict) -> dict:
         "roc_5d": features.get("t_roc_5d"),
         "sma_ratio_50_200": features.get("t_sma_ratio"),
         "volume_ratio": features.get("t_volume_ratio"),
-        "rs_vs_nifty": features.get("t_rs_vs_nifty"),
+        # The feature is a ratio (~1.0); technical_score's bands are on a
+        # 100-scale (130 / 110 / 90 / 80). Unscaled, every stock got the
+        # "< 80" -8 silently (DN-43).
+        "rs_vs_nifty": (features["t_rs_vs_nifty"] * 100
+                        if isinstance(features.get("t_rs_vs_nifty"), (int, float)) else None),
         "is_52w_breakout": features.get("t_breakout_52w"),
         "hh_hl_count": features.get("t_hh_hl_count"),
         "atr_pct": features.get("t_atr_pct"),
@@ -951,6 +957,11 @@ def run_modular_analysis(limit: int | None = None) -> list[dict]:
         global DEEP_RUN_HISTORIES
         DEEP_RUN_HISTORIES = {sym.replace(".NS", ""): df for sym, _score, df in shortlist}
 
+        # Signals by rank within the run (DN-43), before the risk engine reads
+        # them; score_history is written here, after ranking, not per symbol.
+        assign_rank_signals(results)
+        for r in results:
+            save_score_history(r)
         results = apply_risk_to_results(results)
         publish_risk_stage_events(results)
         results.sort(key=lambda item: item.get("score", 0), reverse=True)

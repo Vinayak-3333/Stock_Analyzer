@@ -144,11 +144,11 @@ def technical_score(tech: dict) -> tuple[float, list[str]]:
     elif rsi > 75:   score -= 12; reasons.append(f"-12: RSI={rsi:.0f} (overbought)")
     elif rsi > 60:   score -= 5
 
-    # MACD histogram
-    if macd_hist > 0.5:    score += 8; reasons.append(f"+8: MACD bullish crossover")
-    elif macd_hist > 0:    score += 4
-    elif macd_hist < -0.5: score -= 8; reasons.append(f"-8: MACD bearish")
-    elif macd_hist < 0:    score -= 4
+    # MACD, 5-day ROC and weekly HH/HL no longer score (DN-43): over 250 days
+    # of the liquid universe their points were wrong-signed vs next 5–20
+    # session excess returns (MACD IC −0.015/−0.014/−0.022, t −2.0/−0.9/−3.0;
+    # ROC −0.017..−0.012; HH/HL −0.011..−0.015). MACD's ±0.5 thresholds were
+    # also in rupees, so they scaled with share price.
 
     # ADX (trend strength)
     if adx > 30 and sma_ratio > 1:   score += 10; reasons.append(f"+10: Strong uptrend (ADX={adx:.0f})")
@@ -165,12 +165,6 @@ def technical_score(tech: dict) -> tuple[float, list[str]]:
     # Stochastic
     if stoch_k < 20:    score += 8
     elif stoch_k > 80:  score -= 8
-
-    # Rate of Change (momentum)
-    if roc_5d > 5:      score += 8; reasons.append(f"+8: 5d momentum={roc_5d:.1f}%")
-    elif roc_5d > 2:    score += 4
-    elif roc_5d < -5:   score -= 8
-    elif roc_5d < -2:   score -= 4
 
     # Golden/Death cross (SMA 50 vs 200)
     if sma_ratio > 1.02:   score += 8; reasons.append(f"+8: Golden cross (50>200 SMA)")
@@ -193,10 +187,6 @@ def technical_score(tech: dict) -> tuple[float, list[str]]:
     # 52-week breakout
     if is_breakout:
         score += 15; reasons.append("+15: Near 52W high + volume surge (breakout signal)")
-
-    # Higher Highs / Higher Lows (weekly)
-    if hh_hl >= 3:    score += 6; reasons.append(f"+6: {hh_hl} consecutive HH-HL (strong uptrend)")
-    elif hh_hl >= 1:  score += 3
 
     # High volatility penalty
     if atr_pct > 5:   score -= 5
@@ -491,6 +481,62 @@ def combine_factor_scores(
     final = _finish(weighted, 1.0, disqualified, ml_prob)
     signal = signal_for(_finish(weighted, multiplier, disqualified, ml_prob))
     return final, signal, multiplier
+
+
+# ── Rank-based signals (DN-43) ────────────────────────────────────────────────
+# Fixed cut-offs let constants that move every stock together (regime ×1.10,
+# market-wide FII/DII, a mis-scaled RS rule) decide how many BUYs a run has.
+# Signals now come from each stock's rank within the run; the regime can only
+# change HOW MANY BUYs via SIGNAL_BUY_PCT_<REGIME>. Defaults are placeholders
+# until the user picks them from the DN-43 dry run.
+import os as _os
+
+def _pct(name: str, default: float) -> float:
+    try:
+        return max(0.0, min(1.0, float(_os.environ.get(name, default))))
+    except (TypeError, ValueError):
+        return default
+
+_REGIME_BY_MULT = {1.10: "BULL", 1.00: "NEUTRAL", 0.85: "BEAR"}
+
+
+def assign_rank_signals(results: list) -> None:
+    """Set each result's ``signal`` from its score rank within *results*.
+
+    Disqualified stocks are always SELL and are not ranked. Of the rest
+    (n): the top BUY_PCT are BUY, the next WATCH_PCT WATCH, the bottom
+    SELL_PCT SELL, the remainder HOLD. Also sets ``score_rank_pct``
+    (100 = best of the run). Mutates in place.
+    """
+    if not results:
+        return
+    mult = next((r.get("regime_multiplier") for r in results
+                 if isinstance(r.get("regime_multiplier"), (int, float))), 1.0)
+    regime = _REGIME_BY_MULT.get(round(float(mult), 2), "NEUTRAL")
+    buy_pct = _pct(f"SIGNAL_BUY_PCT_{regime}", _pct("SIGNAL_BUY_PCT", 0.10))
+    watch_pct = _pct("SIGNAL_WATCH_PCT", 0.25)
+    sell_pct = _pct("SIGNAL_SELL_PCT", 0.15)
+
+    ranked = [r for r in results if not r.get("is_disqualified")]
+    ranked.sort(key=lambda r: (-(_safe(r.get("score"), 0.0)), str(r.get("symbol", ""))))
+    n = len(ranked)
+    nb = int(round(n * buy_pct))
+    nw = int(round(n * watch_pct))
+    ns = int(round(n * sell_pct))
+    for i, r in enumerate(ranked):
+        r["score_rank_pct"] = round(100.0 * (n - i) / n, 1) if n else None
+        if i < nb:
+            r["signal"] = "BUY"
+        elif i < nb + nw:
+            r["signal"] = "WATCH"
+        elif i >= n - ns:
+            r["signal"] = "SELL"
+        else:
+            r["signal"] = "HOLD"
+    for r in results:
+        if r.get("is_disqualified"):
+            r["signal"] = "SELL"
+            r["score_rank_pct"] = None
 
 
 def calculate_final_score(
