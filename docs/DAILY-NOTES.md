@@ -57,13 +57,45 @@ future you) can pick up without re-deriving context.
 | [DN-35](#dn-35) | 2026-10-30 | Date bhavcopy rows by the file's `DATE1`, never the URL |
 | [DN-36](#dn-36) | 2026-11-06 | Sector factor: per-stock sector-index momentum vs NIFTY; crude/rupee rules keyed on the regime's trend strings |
 | [DN-37](#dn-37) | 2026-11-28 | Derive a sector index from NSE's sector/industry when NSE gives none; NSE's own index always wins |
+| [DN-38](#dn-38) | 2026-11-29 | Labels: final-only (exit bhavcopy + 2 sessions), NSE session calendar, IST-aware counting, split correction; versioned full recompute; IC dedups instead of excluding lab runs |
 
 ---
 
 ## 2026-11-29
 
 Audited the forward-return labels (`core/backtest/labels.py`) on the lab
-lake for split/bonus corruption. No code change yet — measuring first.
+lake for split/bonus corruption, ran `label_mismatch.py`, then rewrote the
+label rules (DN-38). **Not yet run anywhere:** no pandas/duckdb on the dev
+machine, so the code is only syntax-checked; `diag/label_recompute.py` is
+the test, on a lake copy, before deploy.
+
+### Shipped (uncommitted)
+- `core/backtest/labels.py` rewritten in pandas (DN-38): `compute_labels`,
+  `recompute_all`, `_adjustment_steps`; `backfill_labels(conn=None)` and
+  `compute_factor_ic(..., conn=None)` keep their call signatures.
+  `LABEL_VERSION = 2` in a new `lake_meta` table triggers a one-off full
+  recompute on the first backfill after deploy.
+- `deploy/k8s/lab/diag/label_recompute.py`: dry run of the new rules on a
+  copy of the lake (old vs new labels, IC before/after, steps accepted,
+  idempotence and no-NaN checks).
+
+### Found — `label_mismatch.py` (lab, 12,294 5d / 8,287 10d / 1,525 20d labels)
+- **Mismatches cluster by exit date, not scoring date.** ~35–38% of rows
+  mismatch for scoring dates whose horizon ends on **11-20, 11-26, 11-27**
+  (5d: 11-13/18/19; 10d: 11-05/11/12; 20d: 10-28 at 20%); a smaller cluster
+  ends 11-06. Every other date is 0–5%. (Exit dates counted on the
+  bhavcopy calendar by hand.)
+- 30% of mismatches equal a Yahoo-only recompute (5d 331/1,119; 20d
+  138/161); the rest match no rule. **Cause (inference):** a run on or
+  just after the exit day found no bhavcopy for it yet, used Yahoo's close
+  for that session, and COALESCE froze it. The unmatched rows are the same
+  thing after `_store_ohlcv`'s `INSERT OR REPLACE` rewrote those Yahoo rows.
+- Small: "h-1" (23/19) fits labels counted while a phantom weekend
+  bhavcopy row existed (pre-DN-35); "h+1" (5/3) fits a session gap-filled
+  later. Missing sessions in a window explain only 1–2%; no weekend Yahoo
+  rows exist.
+- HFCL and STLTECH have **no bhavcopy rows at all** — their labels are
+  pure Yahoo. Not investigated.
 
 ### Found (verified on lab data unless marked)
 - **Splits/bonus issues do corrupt labels.** Entry (`score_history.price`,
@@ -106,12 +138,48 @@ lake for split/bonus corruption. No code change yet — measuring first.
   −0.12 (20d +0.12, no BUY rows). Low–moderate confidence (one regime,
   overlapping samples). Revisit after labels are fixed.
 
+### Decisions
+#### <a id="dn-38"></a>DN-38 — Label rules: final-only, NSE calendar, IST counting, split correction
+- **Final only.** A horizon is written once its exit session's bhavcopy is
+  in the lake and 2 more sessions (`CONFIRM_SESSIONS`) have followed. This
+  is the fix for the mismatch above: never label from a provisional close.
+  The extra 2 sessions let a split *on* the exit day be confirmed. Cost:
+  every label arrives 2 sessions later — irrelevant for IC.
+- **Sessions = bhavcopy dates with ≥500 rows**, not each symbol's own rows,
+  so one symbol's data gap can't stretch its window; a missing exit price
+  gives NULL. Yahoo fills only sessions the calendar has (settled EOD).
+  The Muhurat session stays out of the calendar (DN-35 drops weekend rows)
+  — unverified whether NSE publishes a bhavcopy for it.
+- **IST-aware counting.** `scored_at` is naive UTC; +5:30 is exact (no
+  DST, no tz database). Scored ≥15:30 IST → session 1 is the next session;
+  earlier (09:15, pre-open, early-morning lab runs) → the scoring day is
+  session 1. Removes the ~1-session stretch on morning labels and the
+  UTC-date error for runs between 00:00 and 05:30 IST.
+- **Split/bonus correction** from persistent steps in log(Yahoo/NSE)
+  close: >8% (a 1:10 bonus is 9.1%), median of 3 sessions each side, and
+  the level 3–8 sessions out must agree — rejects the self-cancelling
+  glitch pairs. Applied to NSE exit prices with ex-date in (entry basis,
+  exit]. Rejected: NSE `prev_close` (not adjusted on ex-dates), NSE's
+  corporate-actions API (another endpoint to keep alive; revisit for the
+  Yahoo-blind cases like PASHUPATI). Dividends <8% are not corrected.
+- **Recompute via `LABEL_VERSION`**, not a manual script: the backend holds
+  the DuckDB lock, so an external writer can't run, and the version check
+  works on the lab and the live VM alike. The old labels are wrong and
+  fully derivable from raw tables, so overwriting loses nothing useful.
+- **Dedup in the IC report instead of excluding lab runs.** There is no
+  marker for a lab test run, and their labels aren't wrong — the problem
+  was double counting. One row per symbol per (IST date, before/after the
+  close), latest wins. Overlapping windows remain.
+
 ### Open
-- Uncommitted: `deploy/k8s/lab/diag/label_mismatch.py` (new) and
-  `label_impact.py` (warning fix). User will commit/push and run later.
-- Then one fix to `labels.py` covering splits, the mismatch cause, the
-  morning horizon and lab-run exclusion; existing labels must be
-  recomputed (COALESCE never overwrites).
+- Run `diag/label_recompute.py` on the lab (copies the new `labels.py`
+  into the pod, so it works before deploy). Expect KMEW/CONCORDBIO among
+  the steps and no BANSALWIRE/BONLON/SHIVAMAUTO; second-pass added=0,
+  changed=0, NaN=0.
+- Then commit → CI → pin → deploy; the first backfill recomputes. Check
+  the backend log for `Labels recomputed under version 2`.
+- Re-check the BUY-underperforms finding on the recomputed labels.
+- HFCL/STLTECH missing from the bhavcopy; PASHUPATI −58% unexplained.
 
 ---
 
