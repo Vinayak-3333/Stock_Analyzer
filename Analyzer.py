@@ -42,6 +42,18 @@ MAX_STOCKS_PER_EMAIL = 12
 # If True, only include stocks with confirmed promoter buying.
 REQUIRE_PROMOTER_BUY = False
 
+# Shown above the BUY list. Every number here is dated and measured (lab,
+# v2 labels, 2026-11-29 daily notes) — update the date and figures, or drop
+# the block, only when /api/factor-ic shows a different track record.
+SIGNAL_CAVEAT = [
+    "⚠️  READ FIRST — SIGNAL QUALITY IS UNPROVEN",
+    "  As of 29 Nov 2026 these BUY/SELL signals have no demonstrated edge. Over ~3.5 weeks of tracked runs",
+    "  (Oct–Nov 2026, a single market phase), BUY stocks fell 1.3% on average over the next 5 trading days and",
+    "  rose in only 38% of cases; against other stocks scored the same day they were roughly level (-0.2%).",
+    "  The sample is small, so this can change either way. Treat the list as a research screen, not a",
+    "  recommendation: check the business, its latest results, liquidity and your own risk limits before any trade.",
+]
+
 # ─────────────────────────────────────────────
 # EMAIL BUILDER
 # ─────────────────────────────────────────────
@@ -103,6 +115,8 @@ def build_email_body(results, analysis_time):
     lines.append(f"  StockRadar IN — Real-Time Dynamic Analysis")
     lines.append(f"  {analysis_time}  |  {len(results)} stocks analyzed  |  {len(buys)} BUY | {len(sells)} SELL | {len(watch)} WATCH")
     lines.append("=" * 120)
+    lines.append("")
+    lines.extend(SIGNAL_CAVEAT)
     lines.append("")
 
     if buys:

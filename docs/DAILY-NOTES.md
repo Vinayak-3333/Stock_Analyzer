@@ -97,15 +97,23 @@ the user-side actions are **as far as these notes record** — not checked.
 - **Merge `alt-approach` → `master`: yes, but deploy live by hand** out of
   market hours, first run triggered manually with memory watched.
 
-### Open questions to the user
-1. GCP region move / billing upgrade — done or still open?
-2. Email caveat for BUY signals (item 1) — user's call.
+### Answers (same evening)
+1. GCP region move / billing upgrade: **not done** — item 4 stays open,
+   deadline 2027-01-23.
+2. Email caveat: **added** (`Analyzer.py` `SIGNAL_CAVEAT`), above the BUY
+   list. Wording is static and **dated** ("As of 29 Nov 2026"), quoting only
+   measured lab figures (5d BUY −1.3%, 38% hit, ≈ −0.2% vs same day), so it
+   cannot silently go stale-false; it says the sample is small and that the
+   list is a research screen. Chose static over per-email live numbers: no
+   extra compute in the email path on the 1 GB live VM. Reaches users only
+   with the `master` merge (the lab has no Gmail). Update or drop it only
+   when `/api/factor-ic` shows a different track record.
 
 ### Next session, in this order
 1. Live VM check (branch, image, `free -h`) → merge to `master` → manual
    out-of-hours deploy and first run (items 2–3).
-2. Item 1 decision.
-3. Item 4 confirmation / plan.
+2. ~~Item 1 decision~~ — caveat added; ships with the merge.
+3. Item 4: plan the GCP region move + billing upgrade (not done).
 4. Item 5 (read `risk_score`, phase split), then 6–8.
 
 ### Suggestions
