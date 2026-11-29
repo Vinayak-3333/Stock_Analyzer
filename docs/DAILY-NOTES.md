@@ -278,6 +278,21 @@ User's calls, 2026-11-29 night. **On `alt-approach` only, not deployed.**
   negative reason>`. Rows from older runs show `DQ: disqualified`. Scores
   unchanged. On `master` `3c38b76` (CI green), live pin
   `f1f0e9d`; cherry-picked to `alt-approach`.
+
+### Next session (agreed 2026-11-29, end of day)
+1. Confirm the live deploy of `f1f0e9d` (email 25/25/15 + SELL reasons) and
+   check the Mon 2026-11-30 09:15 email: "showing N of M" headers,
+   `| DQ: …` / `| Low score: …` on SELL rows, one email only.
+2. Pending verify query on the DN-41 code (news-reason rows 0, traded value
+   present, ILLIQUID ≈ under-₹1 Cr count) — on the 09:15 run.
+3. **DN-42 + DN-43 held on `alt-approach`** (FII/DII out, missing delivery
+   neutral, rank signals 10/25/15, technical: RS fixed, MACD/ROC/HH-HL and
+   oversold removed). User to say what evidence they want before deploying
+   (e.g. dry run on a trading-day run, side-by-side for a few days).
+4. Still open: GCP region move + billing before 2027-01-23 (live host now);
+   APLAPOLLO −28.9%/5d unexplained; pledge threshold mismatch (risk engine
+   30% vs scoring 50%); `docs/DEPLOYMENT.md` / `docs/k8s/PLAN.md` still call
+   the cluster a lab.
 - `volume_ratio` also uses today's partial bar vs the 20-day mean, so
   09:15 runs read "low volume" everywhere (technical −; same root cause).
 - APLAPOLLO −28.9% in 5d as BUY: real or data artefact — unverified.
