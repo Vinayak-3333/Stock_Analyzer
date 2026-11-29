@@ -99,6 +99,15 @@ column — DuckDB can refuse `ALTER TABLE` on a table with an index, and
   54.5–60 under the new ones.
 - `core/events/store.py`: writes `_regime_multiplier`.
 
+### Verified on the lab (`10f8708`, test run 2026-11-29 12:21–12:25)
+- 400 new `score_history` rows, all with `_regime_multiplier` 1.1;
+  BUY 43 / WATCH 242 / HOLD 34 / SELL 81; max score 73.8.
+- Re-deriving the signal from the **stored** score gave 1 mismatch, which
+  is the check's error, not the code's: blend 54.45 × 1.1 = 59.895 → 59.9 →
+  HOLD (old code: HOLD too), but the stored score is rounded to 54.5, and
+  54.5 × 1.1 = 60.0 → WATCH. **Anything re-deriving a signal from a stored
+  score must allow ±0.06 at the boundary, or recompute from the factors.**
+
 ### Expect after deploy
 - In a bull regime scores read ~9% lower than before for the same signals.
 - The first run logs a one-off burst of score-change events vs the old
@@ -107,8 +116,9 @@ column — DuckDB can refuse `ALTER TABLE` on a table with an index, and
   (~90 days); `ic_cross_sectional` is unaffected (constant per entry point).
 
 ### Open
-- Dashboard `scoreColor` turns green at 75, so a bull-regime BUY at 68–75
-  shows blue. Cosmetic; the signal badge is right.
+- Dashboard `scoreColor` turns green at 75. The first lab run's max score
+  was 73.8, so in a bull regime **no** BUY shows green. Cosmetic (the signal
+  badge is right) but now affects every BUY; fix before the master merge.
 - Revisit removing or shrinking the regime effect once labels span more
   than one regime flip.
 
