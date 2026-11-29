@@ -60,6 +60,58 @@ future you) can pick up without re-deriving context.
 | [DN-38](#dn-38) | 2026-11-29 | Labels: final-only (exit bhavcopy + 2 sessions), NSE session calendar, IST-aware counting, split correction; versioned full recompute; IC dedups instead of excluding lab runs |
 | [DN-39](#dn-39) | 2026-11-29 | Regime multiplier moves the signal thresholds, not the score; signals unchanged, score regime-neutral |
 | [DN-40](#dn-40) | 2026-11-29 | The k3s VM becomes the live host (email on, tailnet-only); old e2-micro stays as an unemailed fallback; pins from `master` only |
+| [DN-41](#dn-41) | 2026-11-30 | News never disqualifies (sentiment only, adverse whole-word phrases); Stochastic fixed; liquidity to move to rupee traded value after calibration |
+
+---
+
+## 2026-11-30 — first live email reviewed: false SELLs, dead Stochastic
+
+### Found (verified)
+- Run 48 (first live email): **79 SELLs, all at the disqualified cap 30**.
+  Dry run `diag/dn41_dryrun.py` rebuilt the old risk factor from stored
+  inputs and reproduced **400/400 risk factors and 400/400 signals**, so
+  its causes are exact: pledge/market cap 45, **news keyword 26**,
+  today's-volume ILLIQUID 13 (a Sunday run; the 09:15 count is higher —
+  inference, matches the IC diag's morning SELL spike: 10-29 am 487 vs pm
+  136). EICHERMOT, PNB, MCX were forced to SELL by one headline keyword.
+- `_detect_event` counted substrings: "sebi", "regulatory", "compliance"
+  (and "regulatory approval" — good news for pharma), "default"; one hit
+  disqualified the stock **and** cost −12 sentiment (double count).
+- **Stochastic never computed:** `StochasticOscillator(..., smooth_d=3)`;
+  the library's argument is `smooth_window` (signature printed on the VM).
+  Every call raised, the except returned 50 for all 400 stocks.
+- **Liquidity input was today's volume so far** (`quote.totalTradedVolume`)
+  under a 50k-**share** rule.
+
+### Decisions
+
+#### <a id="dn-41"></a>DN-41 — News never disqualifies; liquidity by rupee value (pending calibration)
+User's calls, 2026-11-30:
+- **News never disqualifies or touches the risk factor**; it counts once,
+  in sentiment. Event words cut to adverse phrases, matched as whole words.
+  Professional standard: hard disqualification rests on checkable data.
+  In run 48 the remaining −12 changed no signal (low = high bound).
+- **Stochastic fixed** to spec. Effect: 81 stocks %K < 20 (+8 technical),
+  75 > 80 (−8) → ±2 composite; moved KOTAKBANK, HCLTECH, SOLARINDS, GLAND
+  BUY → WATCH. Judgment: the rule is mean-reversion inside a technical
+  score that also rewards momentum, and technical IC is weak; whether it
+  helps is untested — check the technical IC after a few weeks.
+- **Liquidity: measure average daily traded VALUE (₹), cut-off chosen from
+  data.** The 20-session average under the 50k-share rule flagged **85/400**
+  (HATSUN ₹23,800 Cr, ISGEC, ETHOSLTD) — shares penalise high-priced
+  stocks. No official NSE/SEBI cut-off is known to me. Until calibrated,
+  the pipeline keeps today's volume (known morning over-flagging);
+  `t_avg_volume_20` is exported for the change. Calibration script:
+  `diag/dn41_liquidity.py`.
+- **Shipped now** without the liquidity change: news, Stochastic, email
+  (SELL list capped at 12, footer "IST IST").
+
+### Open
+- Liquidity calibration → pick ₹ cut-off → dry run → deploy.
+- `volume_ratio` also uses today's partial bar vs the 20-day mean, so
+  09:15 runs read "low volume" everywhere (technical −; same root cause).
+- APLAPOLLO −28.9% in 5d as BUY: real or data artefact — unverified.
+- The "Trend: ↑ Uptrend" email line is `golden_cross` only (lagging).
 
 ---
 
