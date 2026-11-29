@@ -75,7 +75,7 @@ def num(v, default):
 
 # ── Stochastic: confirm the library's argument name ─────────────────────────
 import ta  # noqa: E402
-print("ta", ta.__version__, inspect.signature(ta.momentum.StochasticOscillator))
+print("ta", getattr(ta, "__version__", "?"), inspect.signature(ta.momentum.StochasticOscillator))
 
 c = sqlite3.connect("file:/app/backend/data/stockradar.db?mode=ro", uri=True)
 rid, rt, rj = c.execute("SELECT id, run_time, results_json FROM runs ORDER BY id DESC LIMIT 1").fetchone()
