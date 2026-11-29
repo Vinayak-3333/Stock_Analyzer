@@ -53,6 +53,22 @@ EMAIL_MAX_SELL  = _env_int("EMAIL_MAX_SELL", 25)
 EMAIL_MAX_WATCH = _env_int("EMAIL_MAX_WATCH", 15)
 
 
+def sell_reason(r):
+    """Why a SELL row is SELL: a hard disqualification (checkable data) or
+    simply a low score. Score 30.0 alone read like a rating."""
+    if r.get("is_disqualified"):
+        why = "; ".join(r.get("disqualify_reasons") or []) or "disqualified"
+        return f"DQ: {why}"
+    neg = []
+    for x in r.get("top_reasons") or []:
+        try:
+            neg.append((float(x.split(":", 1)[0]), x))
+        except ValueError:
+            pass
+    worst = min(neg)[1] if neg and min(neg)[0] < 0 else None
+    return f"Low score: {worst[:70]}" if worst else "Low score"
+
+
 def _shown(n_shown, n_total):
     return f"{n_total} stocks" if n_shown >= n_total else f"showing {n_shown} of {n_total}"
 
@@ -148,7 +164,7 @@ def build_email_body(results, analysis_time):
         lines.append(f"🔴  SELL / EXIT SIGNALS ({_shown(min(len(sells), EMAIL_MAX_SELL), len(sells))})")
         lines.append("─" * 120)
         for r in sells[:EMAIL_MAX_SELL]:
-            lines.append(fmt_row(r))
+            lines.append(f"{fmt_row(r)}  | {sell_reason(r)}")
         lines.append("")
 
     if watch:

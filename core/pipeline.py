@@ -652,6 +652,7 @@ def _result_from_features(symbol: str, features: dict, quote: dict, score_result
         "market_cap_cr": features.get("f_market_cap_cr"),
         "factor_scores": score_result.get("factor_scores"),
         "is_disqualified": bool(score_result.get("is_disqualified")),
+        "disqualify_reasons": score_result.get("disqualify_reasons") or [],
         "top_reasons": score_result.get("top_reasons", []),
         "regime_multiplier": score_result.get("regime_multiplier") or features.get("regime_multiplier"),
         "pipeline": "core_modular",

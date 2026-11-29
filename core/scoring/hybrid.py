@@ -394,6 +394,7 @@ def risk_score(stock: dict, fund: dict) -> tuple[float, list[str]]:
     score = 70.0   # Start generous — risk penalty-only
     reasons = []
     disqualified = False
+    dq_reasons: list[str] = []   # short, for the email's SELL rows
 
     adv_cr        = stock.get("avg_traded_value_cr")   # ₹ Cr/day, 20 sessions
     pledged_pct   = _safe(fund.get("pledged_pct"), 0)
@@ -406,6 +407,7 @@ def risk_score(stock: dict, fund: dict) -> tuple[float, list[str]]:
     if adv_cr is not None and adv_cr == adv_cr:
         if adv_cr < 1:
             score -= 30; disqualified = True
+            dq_reasons.append(f"illiquid ₹{adv_cr:.2f} Cr/day")
             reasons.append(f"-30: ILLIQUID (avg traded ₹{adv_cr:.2f} Cr/day — impact & operator risk)")
         elif adv_cr < 5:
             score -= 15; reasons.append(f"-15: Low liquidity (avg traded ₹{adv_cr:.1f} Cr/day)")
@@ -415,6 +417,7 @@ def risk_score(stock: dict, fund: dict) -> tuple[float, list[str]]:
     # Pledged shares (promoter pledging = hidden risk)
     if pledged_pct > 50:
         score -= 25; disqualified = True
+        dq_reasons.append(f"pledge {pledged_pct:.0f}%")
         reasons.append(f"-25: HIGH PLEDGING {pledged_pct:.0f}% (governance red flag)")
     elif pledged_pct > 30:
         score -= 15; reasons.append(f"-15: Significant pledging {pledged_pct:.0f}%")
@@ -426,6 +429,7 @@ def risk_score(stock: dict, fund: dict) -> tuple[float, list[str]]:
     # Market cap (small caps = operator risk)
     if market_cap_cr < 500:
         score -= 20; disqualified = True
+        dq_reasons.append(f"mcap ₹{market_cap_cr:.0f} Cr")
         reasons.append(f"-20: Micro/small cap ₹{market_cap_cr:.0f} Cr (operator risk)")
     elif market_cap_cr < 2000:
         score -= 8
@@ -448,7 +452,7 @@ def risk_score(stock: dict, fund: dict) -> tuple[float, list[str]]:
         score += 5; reasons.append(f"+5: Low volatility")
 
     result_score = _clamp(score)
-    return result_score, reasons, disqualified
+    return result_score, reasons, disqualified, dq_reasons
 
 
 # ── Final Blended Score ────────────────────────────────────────────────────────
@@ -526,7 +530,7 @@ def calculate_final_score(
     sec_score, sec_reasons = sector_score(
         market, stock_meta.get("classification") or stock_meta.get("industry", "")
     )
-    r_score, r_reasons, disqualified = risk_score(stock_meta, fundamental)
+    r_score, r_reasons, disqualified, dq_reasons = risk_score(stock_meta, fundamental)
 
     final, signal, multiplier = combine_factor_scores(
         {
@@ -546,6 +550,7 @@ def calculate_final_score(
         "final_score":  final,
         "signal":       signal,
         "is_disqualified": disqualified,
+        "disqualify_reasons": dq_reasons,
         "factor_scores": {
             "fundamental":   round(f_score, 1),
             "technical":     round(t_score, 1),
