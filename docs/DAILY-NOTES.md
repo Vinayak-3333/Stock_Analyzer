@@ -115,7 +115,8 @@ Ran `deploy/k8s/lab/diag/factor_ic.py` on a copy of the lab lake (v2 labels,
   unchanged (the label diag scripts read `ic`). No frontend reads this
   route — only the API. Verified on a lake copy
   (`diag/factor_ic_api_check.py`): matches `diag/factor_ic.py` exactly.
-  Lab pinned to `184cbf2`. With one 20d entry point, its `pct_positive`
+  Lab pinned to `184cbf2` and deployed; the live lab route returned the
+  same numbers (2026-11-29 11:59). With one 20d entry point, its `pct_positive`
   is 0 or 100 by construction — read `entry_points` first.
 
 ### Open
