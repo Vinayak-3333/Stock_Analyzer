@@ -62,9 +62,14 @@ R = json.loads(rj)
 print(f"run {rid} at {rt}: {len(R)} rows")
 
 lk = duckdb.connect("/tmp/lk.duckdb", read_only=True)
-syms = [r["symbol"] + ".NS" for r in R]
-h = lk.execute("SELECT symbol, date, open, high, low, close, volume FROM raw_ohlcv WHERE symbol IN (SELECT unnest(?)) "
-               "ORDER BY symbol, date", [syms]).df()
+lk.register("want", pd.DataFrame({"s": [r["symbol"] for r in R]}))
+h = lk.execute(r"""SELECT regexp_replace(o.symbol, '\.NS$', '') AS symbol, o.date, o.open, o.high, o.low, o.close, o.volume
+                   FROM raw_ohlcv o JOIN want w ON regexp_replace(o.symbol, '\.NS$', '') = w.s
+                   ORDER BY 1, 2""").df()
+print(f"histories: {len(h):,} rows for {h.symbol.nunique()} of {len(R)} symbols "
+      f"(raw_ohlcv symbol sample: {lk.execute('SELECT symbol FROM raw_ohlcv LIMIT 3').fetchall()})")
+if h.symbol.nunique() < 0.9 * len(R):
+    raise SystemExit("too few histories matched - stop, the technical comparison would be meaningless")
 nifty = lk.execute("SELECT date, open, high, low, close, volume FROM raw_ohlcv WHERE symbol = '^NSEI' ORDER BY date").df()
 if nifty.empty:
     import yfinance as yf
@@ -76,7 +81,7 @@ nifty_df.index = pd.to_datetime(nifty_df.index)
 
 rows, diffs = [], []
 for r in R:
-    g = h[h.symbol == r["symbol"] + ".NS"]
+    g = h[h.symbol == r["symbol"]]
     f = {k: float((r.get("factor_scores") or {}).get(k, 50) or 50) for k in W}
     t_new = f["technical"]
     if len(g) >= 20:
