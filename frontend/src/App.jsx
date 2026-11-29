@@ -50,6 +50,12 @@ const fmtAsOf = iso => {
     : t.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
 }
 const scoreColor = s => s >= 75 ? 'var(--green)' : s >= 55 ? 'var(--blue)' : s <= 25 ? 'var(--red)' : 'var(--text-2)'
+// A stock's score ring/bar takes its colour from the signal, matching the
+// .signal-pill colours. The score is regime-neutral and the regime moves the
+// thresholds (DN-39), so in a bull market a BUY can score 68 — colouring by
+// score alone would show every such BUY as blue.
+const SIGNAL_COLOR = { BUY: 'var(--green)', WATCH: 'var(--blue)', HOLD: 'var(--text-2)', SELL: 'var(--red)' }
+const stockColor = (score, signal) => SIGNAL_COLOR[signal] || scoreColor(score)
 const newsScoreColor = s => s >= 60 ? 'var(--green)' : s <= 40 ? 'var(--red)' : 'var(--text-3)'
 const getNewsScore = s => {
   const raw = s?.news_score
@@ -103,11 +109,11 @@ function useCountUp(target, duration = 700) {
 }
 
 // ── ScoreRing — SVG radial score indicator ────────────────────────────────────
-function ScoreRing({ score, size = 56 }) {
+function ScoreRing({ score, signal, size = 56 }) {
   const stroke = 5
   const r = (size - stroke * 2) / 2
   const c = 2 * Math.PI * r
-  const color = scoreColor(score)
+  const color = stockColor(score, signal)
   const val = Math.max(0, Math.min(100, Number(score) || 0))
   return (
     <svg width={size} height={size} className="score-ring">
@@ -152,8 +158,8 @@ function NewsIcon({ sentiment }) {
 }
 
 // ── ScoreBar ──────────────────────────────────────────────────────────────────
-function ScoreBar({ score }) {
-  const color = scoreColor(score)
+function ScoreBar({ score, signal }) {
+  const color = stockColor(score, signal)
   return (
     <div style={{ display:'flex', alignItems:'center', gap:8 }}>
       <div className="score-bar-wrap">
@@ -310,7 +316,7 @@ function PickCard({ stock, rank, onSelect }) {
             {stock.intraday_change ? fmtPct(stock.intraday_change) : '—'} today
           </div>
         </div>
-        <ScoreRing score={stock.score} />
+        <ScoreRing score={stock.score} signal={stock.signal} />
       </div>
       <FactorBars stock={stock} />
     </button>
@@ -388,7 +394,7 @@ function StockModal({ stock, onClose }) {
             </div>
           </div>
           <div style={{textAlign:'center', flexShrink:0, paddingTop:6}}>
-            <ScoreRing score={stock.score} size={84} />
+            <ScoreRing score={stock.score} signal={stock.signal} size={84} />
             <div style={{fontSize:10, color:'var(--text-3)', marginTop:4}}>Score /100</div>
           </div>
         </div>
@@ -556,7 +562,7 @@ function StocksTable({ stocks, filter, title, colorClass, query, onSelect }) {
               <tr key={s.symbol}>
                 <td className="symbol-cell" onClick={() => onSelect(s)}>{s.symbol}</td>
                 <td className="mono">{fmtPrice(s.price)}</td>
-                <td><ScoreBar score={s.score} /></td>
+                <td><ScoreBar score={s.score} signal={s.signal} /></td>
                 <td className={`mono ${s.rsi < 30 ? 'pos' : s.rsi > 70 ? 'neg' : ''}`}>{fmt(s.rsi,1)}</td>
                 <td className="mono">{fmt(s.adx,0)}</td>
                 <td className="mono">{fmt(s.atr_pct)}%</td>

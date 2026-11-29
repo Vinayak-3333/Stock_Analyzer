@@ -116,9 +116,12 @@ column — DuckDB can refuse `ALTER TABLE` on a table with an index, and
   (~90 days); `ic_cross_sectional` is unaffected (constant per entry point).
 
 ### Open
-- Dashboard `scoreColor` turns green at 75. The first lab run's max score
-  was 73.8, so in a bull regime **no** BUY shows green. Cosmetic (the signal
-  badge is right) but now affects every BUY; fix before the master merge.
+- ~~Dashboard score colour~~ — fixed: the score ring and bar take the
+  signal's colour (same as `.signal-pill`), falling back to the score bands
+  only without a signal. First lab run's max score was 73.8, so under the
+  score bands no bull-regime BUY was green. Side effects: SELL is always
+  red (was grey for 26–39), HOLD always grey (was blue for 55–59). Factor
+  bars keep the score bands — factor values are regime-independent.
 - Revisit removing or shrinking the regime effect once labels span more
   than one regime flip.
 
