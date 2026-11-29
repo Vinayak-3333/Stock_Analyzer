@@ -1,0 +1,155 @@
+# ── Scheduled analysis: CronJobs instead of the in-process scheduler ─────────
+#
+# The backend runs with SCHEDULER_ENABLED=false; these decide when a run
+# happens and POST to the backend's /internal/run (docs/k8s/PLAN.md step 1).
+# The run itself still executes inside the backend pod, because it holds the
+# DuckDB lake as the only writer — the Job just starts it and exits.
+#
+# Two CronJobs because 09:15 and 15:30 differ in both hour and minute, which
+# one cron expression can't say.
+#
+# The token lives in its own Secret, created by hand and shared with the
+# backend, so this pod never sees the OIDC/session secrets:
+#
+#   kubectl -n stockradar create secret generic stockradar-internal \
+#     --from-literal=INTERNAL_TRIGGER_TOKEN="$(openssl rand -hex 32)"
+#
+# Run one now:   kubectl -n stockradar create job --from=cronjob/stockradar-analysis-0915 manual-$(date +%s)
+# Pause both:    kubectl -n stockradar patch cronjob <name> -p '{"spec":{"suspend":true}}'
+
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: stockradar-analysis-0915
+  labels: { app: stockradar-analysis }
+spec:
+  schedule: "15 9 * * 1-5"
+  timeZone: Asia/Kolkata
+  # Never two at once. The backend's own guard is the second line of defence.
+  concurrencyPolicy: Forbid
+  # The live VM allows a 4h misfire grace for a sleeping laptop. The lab is
+  # stopped most of the time, so starting it at noon must NOT fire a stale
+  # 09:15 run: 10 minutes, then skip.
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2              # backend restarting / not ready yet
+      activeDeadlineSeconds: 300   # the POST returns at once; the run is in the backend
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: { app: stockradar-analysis }
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: trigger
+              image: curlimages/curl:8.10.1
+              env:
+                - name: TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: stockradar-internal, key: INTERNAL_TRIGGER_TOKEN }
+              # email=true: this cluster is the live host since 2026-11-29
+              # (DN-40). The Gmail keys live in stockradar-secrets; without
+              # them send_gmail logs a failure and the run still completes.
+              # -f turns a 401/5xx into a failed Job.
+              command: ["sh", "-c"]
+              args:
+                - >-
+                  curl -fsS --max-time 30 -X POST
+                  -H "Authorization: Bearer $TOKEN"
+                  "http://stockradar-backend:8000/internal/run?email=true"
+              resources:
+                requests: { cpu: 10m, memory: 16Mi }
+                limits:   { memory: 32Mi }
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: stockradar-analysis-1530
+  labels: { app: stockradar-analysis }
+spec:
+  schedule: "30 15 * * 1-5"
+  timeZone: Asia/Kolkata
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 600
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2              # backend restarting / not ready yet
+      activeDeadlineSeconds: 300   # the POST returns at once; the run is in the backend
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels: { app: stockradar-analysis }
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: trigger
+              image: curlimages/curl:8.10.1
+              env:
+                - name: TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: stockradar-internal, key: INTERNAL_TRIGGER_TOKEN }
+              # email=true: this cluster is the live host since 2026-11-29
+              # (DN-40). The Gmail keys live in stockradar-secrets; without
+              # them send_gmail logs a failure and the run still completes.
+              # -f turns a 401/5xx into a failed Job.
+              command: ["sh", "-c"]
+              args:
+                - >-
+                  curl -fsS --max-time 30 -X POST
+                  -H "Authorization: Bearer $TOKEN"
+                  "http://stockradar-backend:8000/internal/run?email=true"
+              resources:
+                requests: { cpu: 10m, memory: 16Mi }
+                limits:   { memory: 32Mi }
+---
+# Intraday live refresh: every 5 minutes, 09:02–15:57 IST, Mon–Fri. Re-scores
+# the latest deep run on live NSE data into live_snapshot (core/live_refresh.py);
+# never emails, never writes the run history. The backend answers "skipped"
+# while a deep run is in progress. That guard only works if the run has
+# started first: on :00/:05 minutes the refresh fired in the same second as the
+# 09:15 and 15:30 runs, won the race by ~0.1 s and ran alongside them. Offset
+# by 2 minutes so it always arrives after a deep run has started.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: stockradar-live-refresh
+  labels: { app: stockradar-live-refresh }
+spec:
+  schedule: "2-57/5 9-15 * * 1-5"
+  timeZone: Asia/Kolkata
+  concurrencyPolicy: Forbid
+  # A missed tick is worthless 5 minutes later — the next one replaces it.
+  startingDeadlineSeconds: 120
+  successfulJobsHistoryLimit: 2
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 120
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels: { app: stockradar-live-refresh }
+        spec:
+          restartPolicy: Never
+          containers:
+            - name: trigger
+              image: curlimages/curl:8.10.1
+              env:
+                - name: TOKEN
+                  valueFrom:
+                    secretKeyRef: { name: stockradar-internal, key: INTERNAL_TRIGGER_TOKEN }
+              command: ["sh", "-c"]
+              args:
+                - >-
+                  curl -fsS --max-time 30 -X POST
+                  -H "Authorization: Bearer $TOKEN"
+                  "http://stockradar-backend:8000/internal/refresh"
+              resources:
+                requests: { cpu: 10m, memory: 16Mi }
+                limits:   { memory: 32Mi }

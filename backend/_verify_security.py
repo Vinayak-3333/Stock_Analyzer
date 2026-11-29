@@ -135,6 +135,86 @@ with TestClient(api.app) as c:
     check("  60x /api/health all 200",
           {c.get("/api/health").status_code for _ in range(60)}, {200})
 
+    # ── k8s CronJob entry point: /internal/run ────────────────────────────────
+    # The client still carries the logged-in session cookie from Phase 3, so
+    # these also prove a browser session can't stand in for the token.
+    # analysis_job is stubbed so an accepted call doesn't start a real run.
+    print("\n-- /internal/run (CronJob trigger) --")
+    security._WINDOWS.clear()
+    real_job, real_token = api.analysis_job, api.INTERNAL_TRIGGER_TOKEN
+    calls = []
+    api.analysis_job = lambda send_email=True: calls.append(send_email)
+    try:
+        api.INTERNAL_TRIGGER_TOKEN = ""
+        check("  token unset -> 404", c.post("/internal/run").status_code, 404)
+        api.INTERNAL_TRIGGER_TOKEN = "verify-internal-token"
+        check("  session + CSRF, no token -> 401",
+              c.post("/internal/run", headers={"X-CSRF-Token": CSRF}).status_code, 401)
+        check("  wrong token -> 401",
+              c.post("/internal/run", headers={"Authorization": "Bearer nope"}).status_code, 401)
+        check("  token without 'Bearer ' -> 401",
+              c.post("/internal/run", headers={"Authorization": "verify-internal-token"}).status_code, 401)
+        ok = c.post("/internal/run?email=false",
+                    headers={"Authorization": "Bearer verify-internal-token"})
+        check("  right token -> 200", ok.status_code, 200)
+        check("  -> triggered", ok.json().get("status"), "triggered")
+        check("  job ran once, email=False", calls, [False])
+        check("  not in the OpenAPI schema",
+              "/internal/run" in api.app.openapi().get("paths", {}), False)
+    finally:
+        api.analysis_job, api.INTERNAL_TRIGGER_TOKEN = real_job, real_token
+
+    # ── Intraday live refresh: /internal/refresh + /api/latest ────────────────
+    # refresh_job is stubbed; the snapshot row is written and removed here.
+    print("\n-- /internal/refresh (live refresh) --")
+    security._WINDOWS.clear()
+    real_refresh, real_active, real_token = api.refresh_job, api._run_is_active, api.INTERNAL_TRIGGER_TOKEN
+    refreshes = []
+    api.refresh_job = lambda: refreshes.append(1)
+    bearer = {"Authorization": "Bearer verify-internal-token"}
+    try:
+        api.INTERNAL_TRIGGER_TOKEN = ""
+        check("  token unset -> 404", c.post("/internal/refresh").status_code, 404)
+        api.INTERNAL_TRIGGER_TOKEN = "verify-internal-token"
+        check("  session + CSRF, no token -> 401",
+              c.post("/internal/refresh", headers={"X-CSRF-Token": CSRF}).status_code, 401)
+        api._run_is_active = lambda: True
+        r = c.post("/internal/refresh", headers=bearer)
+        check("  deep run active -> skipped", (r.status_code, r.json().get("status")), (200, "skipped"))
+        api._run_is_active = lambda: False
+        r = c.post("/internal/refresh", headers=bearer)
+        check("  right token -> triggered", (r.status_code, r.json().get("status")), (200, "triggered"))
+        check("  refresh ran once", refreshes, [1])
+        check("  not in the OpenAPI schema",
+              "/internal/refresh" in api.app.openapi().get("paths", {}), False)
+
+        with api.get_db() as conn:
+            last = conn.execute("SELECT id FROM runs ORDER BY id DESC LIMIT 1").fetchone()
+        if last:
+            before = c.get("/api/latest").json()
+            check("  /api/latest without snapshot: live is null", before.get("live"), None)
+            with api.get_db() as conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO live_snapshot (id, run_id, as_of, refreshed_at, "
+                    "market_trend, vix_value, nifty_change, sector_changes, results_json) "
+                    "VALUES (1, ?, '2026-10-28T15:29:00', '2026-10-28T15:29:40', 'BULLISH', 12.5, 1.5, '{}', "
+                    "'[{\"symbol\": \"LIVETEST\", \"score\": 80, \"signal\": \"BUY\"}]')", (last["id"],))
+                conn.commit()
+            after = c.get("/api/latest").json()
+            check("  snapshot served: live.as_of", (after.get("live") or {}).get("as_of"), "2026-10-28T15:29:00")
+            check("  snapshot served: rows", [r["symbol"] for r in after.get("results", [])], ["LIVETEST"])
+            check("  snapshot served: market", after["run"].get("market_trend"), "BULLISH")
+            check("  run_time stays the deep run's", after["run"].get("run_time"), before["run"].get("run_time"))
+            with api.get_db() as conn:
+                conn.execute("UPDATE live_snapshot SET run_id = run_id - 1 WHERE id = 1")
+                conn.commit()
+            check("  snapshot of an older run ignored", c.get("/api/latest").json().get("live"), None)
+            with api.get_db() as conn:
+                conn.execute("DELETE FROM live_snapshot WHERE id = 1")
+                conn.commit()
+    finally:
+        api.refresh_job, api._run_is_active, api.INTERNAL_TRIGGER_TOKEN = real_refresh, real_active, real_token
+
     # ── Phase 4: SR-9 audit trail ─────────────────────────────────────────────
     print("\n-- SR-9: audit trail --")
     security._WINDOWS.clear()
@@ -144,6 +224,8 @@ with TestClient(api.app) as c:
         body = audit_file.read_text(encoding="utf-8", errors="replace")
         check("  records csrf denials", "AUDIT csrf.blocked" in body, True)
         check("  records rate-limit blocks", "AUDIT ratelimit.blocked" in body, True)
+        check("  records internal_run rejections", "AUDIT internal_run.rejected" in body, True)
+        check("  records internal_run accepts", "AUDIT internal_run.accepted" in body, True)
         check("  lines carry ip=", "ip=" in body, True)
 
 print(f"\n{len(PASS)} passed, {len(FAIL)} failed")

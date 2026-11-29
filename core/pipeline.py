@@ -15,7 +15,9 @@ import logging
 import math
 import os
 import random
+import re
 import time
+import warnings
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -24,28 +26,29 @@ import pandas as pd
 import yfinance as yf
 
 # ── Load .env from project root regardless of launch CWD ──────────────────────
+# `.env` is the single config source (DN-11): no backfill from any example file.
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
 try:
-    from dotenv import load_dotenv, dotenv_values
+    from dotenv import load_dotenv
     _env_file = _PROJECT_ROOT / ".env"
-    _env_example = _PROJECT_ROOT / ".env.nas.example"
     if _env_file.exists():
         load_dotenv(dotenv_path=str(_env_file), override=False)
-    if _env_example.exists():
-        for _k, _v in dotenv_values(str(_env_example)).items():
-            if _v and not os.environ.get(_k):
-                os.environ[_k] = _v
 except Exception:
     pass
 
 from core.collectors.nse import (
     _UA,
     _make_session,
+    backfill_bhavcopy,
     collect_all_quotes,
     fetch_cached_symbols_from_lake,
     fetch_equity_symbols_from_bhavcopy,
+    fetch_live_indices,
+    fetch_traded_quotes,
+    get_symbol_meta,
     save_known_symbols_to_lake,
 )
+from core.features.live_bar import parse_nse_time, quote_from_index_row, with_live_bar
 from core.features.regime import compute_regime_features
 from core.features.store import compute_all_features
 from core.fetch import get_engine
@@ -57,6 +60,31 @@ from core.events import EventSeverity, EventType, PipelineStage, StockEvent, pub
 from core.events.engine import publish_risk_stage_events, publish_symbol_stage_events
 
 log = logging.getLogger("stockradar.pipeline")
+
+# Histories of the last deep run's shortlist, by bare symbol. In memory only:
+# after a restart the live refresh reads raw_ohlcv from the lake instead.
+DEEP_RUN_HISTORIES: dict[str, pd.DataFrame] = {}
+
+# yfinance still calls sort_index(inplace=True), which pandas 3.1 deprecates —
+# one warning per downloaded frame, ~2,000 per run, none from our code.
+# Scoped to yfinance's own call sites so the same deprecation in our code
+# still shows.
+warnings.filterwarnings(
+    "ignore",
+    message=r"The inplace keyword in DataFrame\.sort_index is deprecated",
+    module=r"yfinance",
+)
+
+# yfinance creates its tz-cache folder lazily with a non-idempotent makedirs.
+# Parallel download threads race on the first run, the loser gets "File
+# exists", and yfinance then disables the tz cache for the process lifetime.
+# Creating the folder before any thread touches it removes the race.
+_YF_CACHE_DIR = Path.home() / ".cache" / "py-yfinance"
+try:
+    _YF_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    yf.set_tz_cache_location(str(_YF_CACHE_DIR))
+except OSError as e:
+    log.warning("yfinance tz cache unavailable at %s: %s", _YF_CACHE_DIR, e)
 
 # Tier-2 worker pool: sized well above the old 8 because per-host limits now
 # live in the fetch engine (core/fetch) — extra workers wait on host gates
@@ -177,6 +205,7 @@ def _screen_universe(
     symbols: list[str],
     nifty_df: pd.DataFrame | None,
     prefetched: dict[str, pd.DataFrame] | None = None,
+    quotes: dict[str, dict] | None = None,
 ) -> list[tuple[str, float, pd.DataFrame]]:
     """
     Tier 1: technical-only screen over the whole universe — no per-symbol
@@ -197,6 +226,16 @@ def _screen_universe(
         "Tier-1 histories: %d/%d symbols (%d reused from symbol resolution)",
         len(histories), len(symbols), len(symbols) - len(missing),
     )
+    # Today's live NSE bar replaces Yahoo's missing or ~15-min-delayed one,
+    # here once, so Tier 1 and the Tier-2 features both end at "now".
+    quotes = quotes or {}
+    live_count = 0
+    for sym, df in list(histories.items()):
+        spliced = with_live_bar(df, quotes.get(sym))
+        if spliced is not df:
+            histories[sym] = spliced
+            live_count += 1
+    log.info("Live bar spliced into %d/%d histories", live_count, len(histories))
     screened: list[tuple[str, float, pd.DataFrame]] = []
     for sym, df in histories.items():
         try:
@@ -239,7 +278,7 @@ def _quote_from_history(raw_sym: str, df: pd.DataFrame) -> dict | None:
         "totalTradedVolume":  _clean_number(last.get("Volume")),
         "yearHigh":           None,  # filled from t_high_52w at result time
         "yearLow":            None,
-        "companyName":        raw_sym,
+        "companyName":        "",
         "industry":           "",
         "index":              "YFINANCE",
         "fetched_at":         datetime.now().isoformat(),
@@ -271,6 +310,10 @@ def _yahoo_quotes_and_histories(
 
 
 def _store_ohlcv(symbol: str, df: pd.DataFrame) -> None:
+    # A live bar is an unfinished session; raw_ohlcv feeds the forward-return
+    # labels (core/backtest/labels.py), so only completed days are stored.
+    if df.attrs.get("live_bar"):
+        df = df.iloc[:-1]
     try:
         lake = get_lake()
         out = df.reset_index().copy()
@@ -327,7 +370,8 @@ def _market_payload(regime: dict | None) -> dict:
         "vix_value": round(vix, 2) if vix is not None else None,
         "nifty_50_change": nifty_1d,
         "sector_changes": regime.get("sector_breadth") or {},
-        "regime": regime,
+        # index_change_1m is ~100 indices, only needed for scoring
+        "regime": {k: v for k, v in regime.items() if k != "index_change_1m"},
     }
 
 
@@ -340,8 +384,10 @@ def _regime_code(regime: dict | None) -> int:
     return 1
 
 
-def _score_inputs(features: dict, quote: dict, market: dict) -> tuple[dict, dict, dict, dict, dict, dict]:
-    technical = {
+def _technical_inputs(features: dict) -> dict:
+    """The technical_score() inputs, from t_-prefixed features. Shared with
+    the live refresh, which recomputes only this factor intraday."""
+    return {
         "rsi": features.get("t_rsi_14"),
         "macd_hist": features.get("t_macd_histogram"),
         "adx": features.get("t_adx"),
@@ -355,6 +401,98 @@ def _score_inputs(features: dict, quote: dict, market: dict) -> tuple[dict, dict
         "hh_hl_count": features.get("t_hh_hl_count"),
         "atr_pct": features.get("t_atr_pct"),
     }
+
+
+# Broad / size indices are not sectors. NSE gives ~20% of the shortlist
+# `NIFTY 500` as its "sector index"; against NIFTY 50 that measures mid and
+# small caps vs large caps, the same number for all of them (run 10: 82
+# stocks at -15). Those stocks get neutral, like the ones with no index.
+_BROAD_INDEX = re.compile(
+    r"^NIFTY (50|100|200|500|NEXT 50|TOTAL MARKET|LARGE ?MID.*|MID.*|SMALL.*|SML.*|MICRO.*)$"
+)
+
+
+# NSE leaves ~74% of stocks without a sectoral index (`pdSectorInd` blank or
+# a broad index). For those, the index is derived from NSE's own `sector` /
+# `industry` classification. Mapping reviewed 2026-11-28 against the lab's
+# 1,427 classified stocks (DN-37); every target is a live `allIndices` name.
+# Deliberately unmapped (neutral): Capital Goods outside defence — the closest
+# index, NIFTY INDIA MANUFACTURING, mixes autos, pharma and metals — and
+# Textiles, commercial services, Forest Materials, Telecom, Diversified,
+# Utilities and non-cement building materials, which have no sector index.
+_SECTOR_TO_INDEX = {
+    "Automobile and Auto Components": "NIFTY AUTO",
+    "Chemicals": "NIFTY CHEMICALS",
+    "Construction": "NIFTY INFRASTRUCTURE",
+    "Consumer Durables": "NIFTY CONSUMER DURABLES",
+    "Fast Moving Consumer Goods": "NIFTY FMCG",
+    "Information Technology": "NIFTY IT",
+    "Media Entertainment & Publication": "NIFTY MEDIA",
+    "Metals & Mining": "NIFTY METAL",
+    "Oil Gas & Consumable Fuels": "NIFTY OIL & GAS",
+    "Power": "NIFTY ENERGY",
+    "Realty": "NIFTY REALTY",
+}
+# (sector, industry) splits; checked before the sector-wide fallback below.
+_INDUSTRY_TO_INDEX = {
+    ("Capital Goods", "Aerospace & Defense"): "NIFTY INDIA DEFENCE",
+    ("Construction Materials", "Cement & Cement Products"): "NIFTY CEMENT",
+    ("Consumer Services", "Leisure Services"): "NIFTY INDIA TOURISM",
+    ("Financial Services", "Banks"): "NIFTY BANK",
+    ("Financial Services", "Capital Markets"): "NIFTY CAPITAL MARKETS",
+    ("Healthcare", "Pharmaceuticals & Biotechnology"): "NIFTY PHARMA",
+    ("Services", "Transport Services"): "NIFTY TRANSPORTATION & LOGISTICS",
+    ("Services", "Transport Infrastructure"): "NIFTY TRANSPORTATION & LOGISTICS",
+}
+# Rest of a sector once its industry splits are checked.
+_SECTOR_REST_TO_INDEX = {
+    "Consumer Services": "NIFTY INDIA CONSUMPTION",
+    "Financial Services": "NIFTY FINANCIAL SERVICES EX-BANK",
+    "Healthcare": "NIFTY HEALTHCARE INDEX",
+}
+
+
+def _resolve_sector_index(quote: dict) -> tuple[str | None, bool]:
+    """
+    (index, derived) for a stock. NSE's own sectoral index wins whenever it
+    is a real sector (kept even when it looks odd, e.g. Capital Goods →
+    NIFTY METAL: that is NSE's data, and this only fills gaps). Otherwise
+    the index comes from the classification maps above; derived=True.
+    """
+    own = (quote.get("sector_index") or "").strip()
+    if own and not _BROAD_INDEX.match(own):
+        return own, False
+    sector = (quote.get("sector") or "").strip()
+    industry = (quote.get("industry") or "").strip()
+    derived = (
+        _INDUSTRY_TO_INDEX.get((sector, industry))
+        or _SECTOR_TO_INDEX.get(sector)
+        or _SECTOR_REST_TO_INDEX.get(sector)
+    )
+    return derived, bool(derived)
+
+
+def _sector_momentum(quote: dict, regime: dict | None) -> tuple[float | None, str | None, bool]:
+    """
+    (momentum, index, derived): the stock's sector index 1-month return minus
+    NIFTY 50's, in percentage points — momentum None (neutral) when the stock
+    has no sector index or NSE's live indices were unavailable. Each stock
+    gets its own sector's number; the old input was the all-sector average,
+    identical for every stock.
+    """
+    changes = (regime or {}).get("index_change_1m") or {}
+    index, derived = _resolve_sector_index(quote)
+    if not index or index not in changes or "NIFTY 50" not in changes:
+        return None, None, False
+    return round(changes[index] - changes["NIFTY 50"], 2), index, derived
+
+
+def _score_inputs(
+    features: dict, quote: dict, market: dict,
+    sector: tuple[float | None, str | None, bool] = (None, None, False),
+) -> tuple[dict, dict, dict, dict, dict, dict]:
+    sector_momentum, sector_index, sector_index_derived = sector
+    technical = _technical_inputs(features)
     fundamental = {
         "roe": features.get("f_roe"),
         "roce": features.get("f_roce"),
@@ -385,6 +523,11 @@ def _score_inputs(features: dict, quote: dict, market: dict) -> tuple[dict, dict
     stock_meta = {
         "symbol": features.get("symbol"),
         "industry": quote.get("industry") or features.get("f_industry") or "",
+        # Every level of NSE's classification, for the sector factor's
+        # keyword rules ("Diversified FMCG" alone says less than its sector).
+        "classification": " / ".join(
+            v for v in (quote.get("sector"), quote.get("industry"), quote.get("basic_industry")) if v
+        ),
         "market_cap_cr": features.get("f_market_cap_cr"),
         "avg_volume": quote.get("totalTradedVolume"),
         "pledged_pct": features.get("f_pledged_pct"),
@@ -394,10 +537,14 @@ def _score_inputs(features: dict, quote: dict, market: dict) -> tuple[dict, dict
     market_for_score = {
         **market,
         "sector_changes": market.get("sector_changes") or {},
-        "sector_momentum": features.get("sector_score"),
+        # Not features["sector_score"]: that is a 0–100 score, which the
+        # rule read as a % momentum (always > 3, so +15 for every stock).
+        "sector_momentum": sector_momentum,
+        "sector_index": sector_index,
+        "sector_index_derived": sector_index_derived,
         "breadth_pct": features.get("r_breadth_pct"),
         "crude_regime": features.get("r_crude_regime"),
-        "usdinr_regime": features.get("r_usdinr_regime"),
+        "usdinr_trend": features.get("r_usdinr_trend"),
     }
     return fundamental, technical, institutional, sentiment, market_for_score, stock_meta
 
@@ -412,30 +559,21 @@ def _signal(score: float) -> str:
     return "SELL"
 
 
-def _result_from_features(symbol: str, features: dict, quote: dict, score_result: dict) -> dict:
-    score = _clean_number(score_result.get("final_score"))
-    if score is None:
-        score = _clean_number(features.get("composite_score"), 50.0)
-        if score_result.get("is_disqualified"):
-            # Mirror calculate_final_score(): disqualified stocks cap at SELL.
-            score = min(score, 30.0)
-        log.warning(
-            "final_score missing for %s - falling back to composite_score %.1f", symbol, score
-        )
+def _iso_or_none(value: datetime | None) -> str | None:
+    return value.isoformat(timespec="seconds") if value else None
+
+
+def _price_and_technical_fields(features: dict, quote: dict) -> dict:
+    """
+    The result fields that move intraday: price, change, volume, 52w
+    position and every technical indicator. Shared with the live refresh so
+    a refreshed row is built exactly like a deep-run row.
+    """
     price = _clean_number(quote.get("lastPrice"), features.get("t_price") or 0.0)
     high_52w = _clean_number(quote.get("yearHigh"), features.get("t_high_52w") or price)
     low_52w = _clean_number(quote.get("yearLow"), features.get("t_low_52w") or price)
-    news_label = features.get("s_sentiment_label") or features.get("s_label") or "NEUTRAL"
-    news_score = _clean_number(
-        features.get("sentiment_score"),
-        _clean_number(features.get("s_vader_score"), 0),
-    ) or 0
-
-    result = {
-        "symbol": symbol.replace(".NS", ""),
+    fields = {
         "price": round(price or 0, 2),
-        "score": round(score, 1),
-        "signal": score_result.get("signal") or _signal(score),
         "rsi": round(_clean_number(features.get("t_rsi_14"), 50) or 50, 1),
         "adx": round(_clean_number(features.get("t_adx"), 20) or 20, 1),
         "macd_bullish": bool(features.get("t_macd_bullish")),
@@ -453,9 +591,45 @@ def _result_from_features(symbol: str, features: dict, quote: dict, score_result
         "pct_from_52w_low": _clean_number(features.get("t_pct_from_52w_low"), 0) or 0,
         "sma_200": round(_clean_number(features.get("t_sma_200"), 0) or 0, 2),
         "sma_50": round(_clean_number(features.get("t_sma_50"), 0) or 0, 2),
+        "intraday_change": _clean_number(quote.get("pChange"), 0) or 0,
+        "live_volume": quote.get("totalTradedVolume"),
+        # NSE's clock for this price (ISO); None means it came from Yahoo history.
+        "price_as_of": _iso_or_none(parse_nse_time(quote.get("as_of"))),
+    }
+    if fields["high_52w"] and fields["price"]:
+        fields["pct_from_52w_high"] = round(((fields["high_52w"] - fields["price"]) / fields["high_52w"]) * 100, 2)
+    if fields["low_52w"] and fields["price"]:
+        fields["pct_from_52w_low"] = round(((fields["price"] - fields["low_52w"]) / fields["low_52w"]) * 100, 2)
+    return fields
+
+
+def _result_from_features(symbol: str, features: dict, quote: dict, score_result: dict) -> dict:
+    score = _clean_number(score_result.get("final_score"))
+    if score is None:
+        score = _clean_number(features.get("composite_score"), 50.0)
+        if score_result.get("is_disqualified"):
+            # Mirror calculate_final_score(): disqualified stocks cap at SELL.
+            score = min(score, 30.0)
+        log.warning(
+            "final_score missing for %s - falling back to composite_score %.1f", symbol, score
+        )
+    news_label = features.get("s_sentiment_label") or features.get("s_label") or "NEUTRAL"
+    news_score = _clean_number(
+        features.get("sentiment_score"),
+        _clean_number(features.get("s_vader_score"), 0),
+    ) or 0
+
+    return {
+        "symbol": symbol.replace(".NS", ""),
+        "score": round(score, 1),
+        # Fallback only (final_score missing): the regime moves the thresholds,
+        # not the score (DN-39), so apply the multiplier for the label alone.
+        "signal": score_result.get("signal") or _signal(
+            score * (_clean_number(score_result.get("regime_multiplier")
+                                   or features.get("regime_multiplier"), 1.0) or 1.0)),
+        **_price_and_technical_fields(features, quote),
         "promoter_action": "NEUTRAL",
         "promoter_detail": "Handled by modular fundamental/institutional features",
-        "intraday_change": _clean_number(quote.get("pChange"), 0) or 0,
         "open_gap": 0,
         "news_sentiment": str(news_label).upper(),
         "news_score": news_score,
@@ -464,25 +638,18 @@ def _result_from_features(symbol: str, features: dict, quote: dict, score_result
         "revenue_growth": features.get("f_revenue_growth_1y"),
         "eps_growth": features.get("f_eps_growth_1y"),
         "analyst_rating": features.get("f_analyst_rating"),
-        "company_name": quote.get("companyName") or features.get("f_company_name"),
+        "company_name": quote.get("companyName") or features.get("f_company_name") or symbol.replace(".NS", ""),
         "industry": quote.get("industry") or features.get("f_industry") or "Unknown",
-        "live_volume": quote.get("totalTradedVolume"),
         "delivery_pct": features.get("i_delivery_pct"),
         "delivery_pct_5d": features.get("i_delivery_5d_avg"),
         "pledged_pct": features.get("f_pledged_pct"),
         "market_cap_cr": features.get("f_market_cap_cr"),
         "factor_scores": score_result.get("factor_scores"),
+        "is_disqualified": bool(score_result.get("is_disqualified")),
         "top_reasons": score_result.get("top_reasons", []),
         "regime_multiplier": score_result.get("regime_multiplier") or features.get("regime_multiplier"),
         "pipeline": "core_modular",
     }
-
-    if result["high_52w"] and result["price"]:
-        result["pct_from_52w_high"] = round(((result["high_52w"] - result["price"]) / result["high_52w"]) * 100, 2)
-    if result["low_52w"] and result["price"]:
-        result["pct_from_52w_low"] = round(((result["price"] - result["low_52w"]) / result["low_52w"]) * 100, 2)
-
-    return result
 
 
 def analyse_symbol(symbol: str, quote: dict, nifty_df: pd.DataFrame | None, regime: dict | None, market: dict, session: object, history: pd.DataFrame | None = None) -> dict | None:
@@ -505,7 +672,9 @@ def analyse_symbol(symbol: str, quote: dict, nifty_df: pd.DataFrame | None, regi
         nse_session=session,
         company_name=quote.get("companyName") or symbol,
     )
-    fundamental, technical, institutional, sentiment, score_market, stock_meta = _score_inputs(features, quote, market)
+    fundamental, technical, institutional, sentiment, score_market, stock_meta = _score_inputs(
+        features, quote, market, _sector_momentum(quote, regime)
+    )
     score_result = calculate_final_score(
         fundamental=fundamental,
         technical=technical,
@@ -553,10 +722,11 @@ def _resolve_symbols_and_quotes(
     Build the broadest possible stock universe (~2000 stocks).
 
     Strategy (supplementary, not fallback):
-        1. Start with NSE live index quotes (~350 stocks with best data)
+        1. Start with NSE live index quotes (~760 stocks with best data)
         2. Supplement with bhavcopy / NSE equity listing symbols
-           → fetch 1y Yahoo history for the additional symbols and take
-             their quotes from it
+           → fetch 1y Yahoo history for the additional symbols, quote them
+             from NSE's live traded-stocks feed, and from the history only
+             where NSE has no row
         3. If everything external fails, use DuckDB lake cache
 
     Returns (quotes_dict, source_label, histories) — the histories are the
@@ -620,9 +790,21 @@ def _resolve_symbols_and_quotes(
             len(additional_symbols), len(quotes) + len(additional_symbols),
         )
         yahoo_quotes, histories = _yahoo_quotes_and_histories(additional_symbols)
-        if yahoo_quotes:
-            quotes.update(yahoo_quotes)
-            sources_used.append(f"yahoo_supplement({len(yahoo_quotes)})")
+
+        # 2c: Live prices for the supplementary symbols. Their Yahoo quote is
+        # the last row of a daily history — up to a session old when that
+        # row is blank (DN-24). NSE's traded-stocks feed has today's price
+        # for nearly all of them in one call; Yahoo's history is still what
+        # Tier 1 screens on, and its quote stays as the fallback.
+        traded = fetch_traded_quotes(session) if yahoo_quotes else {}
+        live = [s for s in yahoo_quotes if s in traded]
+        for sym in live:
+            yahoo_quotes[sym].update(traded[sym])
+        if live:
+            sources_used.append(f"nse_traded({len(live)})")
+        if len(yahoo_quotes) > len(live):
+            sources_used.append(f"yahoo_supplement({len(yahoo_quotes) - len(live)})")
+        quotes.update(yahoo_quotes)
 
     # ── Step 3: If we still have nothing, try lake cache ──────────────────────
     if not quotes:
@@ -685,10 +867,14 @@ def run_modular_analysis(limit: int | None = None) -> list[dict]:
 
         regime = compute_regime_features()
         market = _market_payload(regime)
-        nifty_df = _download_history("^NSEI")
+        # Relative strength compares each stock with NIFTY, so both end today.
+        nifty_df = with_live_bar(
+            _download_history("^NSEI"),
+            quote_from_index_row(fetch_live_indices(session).get("NIFTY 50")),
+        )
 
         # ── Tier 1: cheap technical screen over the full universe ──────────────
-        screened = _screen_universe(symbols, nifty_df, prefetched=histories)
+        screened = _screen_universe(symbols, nifty_df, prefetched=histories, quotes=quotes)
         del histories  # screened now holds the ones still needed
         screened_count = len(screened)
         deep_count = limit if limit else DEEP_ANALYSIS_COUNT
@@ -705,6 +891,16 @@ def run_modular_analysis(limit: int | None = None) -> list[dict]:
         # symbols are dropped and the run completes with partial results.
         results: list[dict] = []
         tier2_start = time.monotonic()
+        # Real company names (also the news-search query) and NSE industries.
+        for sym, meta in get_symbol_meta([s for s, _t, _d in shortlist], session).items():
+            quotes[sym] = {
+                **quotes.get(sym, {}),
+                "companyName":    meta.get("company_name") or quotes.get(sym, {}).get("companyName", ""),
+                "industry":       meta.get("industry") or quotes.get(sym, {}).get("industry", ""),
+                "sector":         meta.get("sector") or "",
+                "basic_industry": meta.get("basic_industry") or "",
+                "sector_index":   meta.get("sector_index") or "",
+            }
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=MAX_WORKERS)
         futures = {
             executor.submit(analyse_symbol, sym, quotes.get(sym, {}), nifty_df, regime, market, session, df): sym
@@ -744,6 +940,11 @@ def run_modular_analysis(limit: int | None = None) -> list[dict]:
         )
         get_engine().log_summary("Fetch engine (run totals)")
 
+        # The intraday live refresh (core/live_refresh.py) re-scores these
+        # every few minutes; keeping their histories saves re-downloading.
+        global DEEP_RUN_HISTORIES
+        DEEP_RUN_HISTORIES = {sym.replace(".NS", ""): df for sym, _score, df in shortlist}
+
         results = apply_risk_to_results(results)
         publish_risk_stage_events(results)
         results.sort(key=lambda item: item.get("score", 0), reverse=True)
@@ -772,7 +973,12 @@ def run_modular_analysis(limit: int | None = None) -> list[dict]:
         )
 
         # Close the feedback loop: fill forward-return labels for past runs
-        # now that today's bhavcopy closes are in the lake.
+        # now that today's bhavcopy closes are in the lake — after filling
+        # any sessions no run saved, so labels count NSE's real sessions.
+        try:
+            backfill_bhavcopy()
+        except Exception as exc:
+            log.warning("Bhavcopy backfill failed: %s", exc)
         try:
             from core.backtest.labels import backfill_labels
             backfill_labels()

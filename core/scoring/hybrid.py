@@ -17,6 +17,7 @@ Final score = weighted sum * regime multiplier.
 from __future__ import annotations
 import math
 import logging
+import re
 from typing import Optional
 
 log = logging.getLogger("stockradar.scoring")
@@ -313,25 +314,45 @@ def sentiment_score(sent: dict) -> tuple[float, list[str]]:
 
 # ── 5. Sector Score (0–100) ────────────────────────────────────────────────────
 
+# Keyword rules over NSE's classification ("Information Technology / IT -
+# Software / ..."). Whole words only: as substrings, "IT" matched "CapITal
+# Markets" and "UtilITies", and "OIL" matched "BOILers". Harmless while
+# industry was always empty (NSE dropped `meta`), wrong once it was filled.
+_SECTOR_IT_PHARMA   = re.compile(r"\b(IT|Information Technology|Software|Pharma\w*|Consult\w*)\b", re.I)
+_SECTOR_CRUDE_USERS = re.compile(r"\b(Auto\w*|FMCG|Fast Moving Consumer Goods|Aviation|Airlines?|Logistics)\b", re.I)
+_SECTOR_CHEAP_CRUDE = re.compile(r"\b(Auto\w*|FMCG|Fast Moving Consumer Goods|Logistics)\b", re.I)
+_SECTOR_EXPORTERS   = re.compile(r"\b(IT|Information Technology|Software|Pharma\w*|Export\w*)\b", re.I)
+_SECTOR_IMPORTERS   = re.compile(r"\b(Oil|Import\w*|Refin\w*)\b", re.I)
+
+
 def sector_score(market: dict, symbol_sector: str = "") -> tuple[float, list[str]]:
     """
     Score based on: sector momentum, market breadth, crude/USD impact.
+
+    `sector_momentum` is the stock's sector index 1-month return minus NIFTY
+    50's, in percentage points (None = no sector index → neutral).
+    `crude_regime` / `usdinr_trend` are the strings `regime.py` emits —
+    'RISING'/'STABLE'/'FALLING' and 'STRENGTHENING'/'WEAKENING'/'STABLE'.
     """
     score = 50.0
     reasons = []
 
-    sector_momentum = _safe(market.get("sector_momentum"))
+    sector_momentum = _safe(market.get("sector_momentum"))  # pp vs NIFTY, 1 month
     breadth_pct     = _safe(market.get("breadth_pct"), 50)   # % NIFTY stocks above 200 SMA
-    crude_regime    = _safe(market.get("crude_regime"))
-    usdinr_regime   = _safe(market.get("usdinr_regime"))
-    sector_return   = _safe(market.get("sector_1m_return"))   # sector vs NIFTY
+    crude_regime    = str(market.get("crude_regime") or "STABLE").upper()
+    usdinr_trend    = str(market.get("usdinr_trend") or "STABLE").upper()
+
+    # Which index the momentum came from; "mapped" = derived from NSE's
+    # sector/industry because NSE gave the stock no sectoral index (DN-37).
+    index_name = market.get("sector_index")
+    via = f", {index_name}{' mapped' if market.get('sector_index_derived') else ''}" if index_name else ""
 
     # Sector momentum (how sector is doing vs market)
-    if sector_momentum > 3:    score += 15; reasons.append(f"+15: Sector momentum +{sector_momentum:.1f}%")
-    elif sector_momentum > 1:  score += 7
+    if sector_momentum > 3:    score += 15; reasons.append(f"+15: Sector beat NIFTY by {sector_momentum:.1f}pp (1m{via})")
+    elif sector_momentum > 1:  score += 7;  reasons.append(f"+7: Sector beat NIFTY by {sector_momentum:.1f}pp (1m{via})")
     elif sector_momentum > 0:  score += 3
-    elif sector_momentum < -3: score -= 15; reasons.append(f"-15: Sector weakening {sector_momentum:.1f}%")
-    elif sector_momentum < -1: score -= 7
+    elif sector_momentum < -3: score -= 15; reasons.append(f"-15: Sector lagged NIFTY by {-sector_momentum:.1f}pp (1m{via})")
+    elif sector_momentum < -1: score -= 7;  reasons.append(f"-7: Sector lagged NIFTY by {-sector_momentum:.1f}pp (1m{via})")
     elif sector_momentum < 0:  score -= 3
 
     # Market breadth
@@ -340,23 +361,25 @@ def sector_score(market: dict, symbol_sector: str = "") -> tuple[float, list[str
     elif breadth_pct < 30:  score -= 10; reasons.append(f"-10: Weak breadth — only {breadth_pct:.0f}% above 200SMA")
     elif breadth_pct < 45:  score -= 5
 
-    # Crude oil impact (IT/Pharma benefit from low crude; Auto/FMCG hurt by high crude)
-    sector_upper = symbol_sector.upper()
-    if crude_regime == 1:   # high crude (>90)
-        if any(s in sector_upper for s in ["IT", "PHARMA", "SOFTWARE", "CONSULT"]):
-            score += 5; reasons.append("+5: IT/Pharma less affected by crude")
-        elif any(s in sector_upper for s in ["AUTO", "FMCG", "AVIATION", "LOGISTICS"]):
-            score -= 8; reasons.append("-8: Sector hurt by high crude oil")
-    elif crude_regime == -1:  # low crude (<70)
-        if any(s in sector_upper for s in ["AUTO", "FMCG", "LOGISTICS"]):
-            score += 5
+    # Crude oil impact. The rules were written for price levels (>90 / <70);
+    # the regime gives the 1-month direction (±5%), so the trend stands in:
+    # RISING takes the high-crude branch, FALLING the low-crude one (DN-36).
+    if crude_regime == "RISING":
+        if _SECTOR_IT_PHARMA.search(symbol_sector):
+            score += 5; reasons.append("+5: IT/Pharma less affected by rising crude")
+        elif _SECTOR_CRUDE_USERS.search(symbol_sector):
+            score -= 8; reasons.append("-8: Sector hurt by rising crude oil")
+    elif crude_regime == "FALLING":
+        if _SECTOR_CHEAP_CRUDE.search(symbol_sector):
+            score += 5; reasons.append("+5: Sector helped by falling crude oil")
 
-    # USD/INR impact — strong rupee helps importers
-    if usdinr_regime == 1:   # weak rupee (>85)
-        if any(s in sector_upper for s in ["IT", "SOFTWARE", "PHARMA", "EXPORT"]):
-            score += 5; reasons.append("+5: Weak rupee boosts IT/Pharma exports")
-        elif any(s in sector_upper for s in ["OIL", "IMPORT", "REFIN"]):
-            score -= 5
+    # USD/INR impact — a weakening rupee (USD/INR up >0.5% in a month)
+    # helps exporters and hurts importers
+    if usdinr_trend == "WEAKENING":
+        if _SECTOR_EXPORTERS.search(symbol_sector):
+            score += 5; reasons.append("+5: Weakening rupee boosts IT/Pharma exports")
+        elif _SECTOR_IMPORTERS.search(symbol_sector):
+            score -= 5; reasons.append("-5: Weakening rupee raises import costs")
 
     return _clamp(score), reasons
 
@@ -428,6 +451,56 @@ def risk_score(stock: dict, fund: dict) -> tuple[float, list[str]]:
 
 # ── Final Blended Score ────────────────────────────────────────────────────────
 
+def signal_for(adjusted: float) -> str:
+    """Signal label for a regime-adjusted score (score × multiplier)."""
+    if adjusted >= 75:   return "BUY"
+    if adjusted >= 60:   return "WATCH"
+    if adjusted >= 40:   return "HOLD"
+    return "SELL"
+
+
+def _finish(weighted: float, multiplier: float, disqualified: bool,
+            ml_prob: Optional[float]) -> float:
+    """Multiplier → optional ML blend → disqualified cap → clamp → round."""
+    v = weighted * multiplier
+    if ml_prob is not None:
+        v = v * 0.65 + ml_prob * 100 * 0.35
+    if disqualified:
+        v = min(v, 30.0)
+    return round(_clamp(v), 1)
+
+
+def combine_factor_scores(
+    factor_scores: dict,
+    regime: int = 1,
+    disqualified: bool = False,
+    ml_prob: Optional[float] = None,
+) -> tuple[float, str, float]:
+    """
+    Weighted factor blend → (final_score, signal, regime_multiplier).
+
+    Shared by calculate_final_score() and the intraday live refresh, which
+    recomputes only the technical factor and the regime and must combine
+    them exactly the same way. Missing factors count as neutral (50).
+
+    The regime moves the **signal thresholds, not the score** (DN-39):
+    ``final_score`` is the regime-neutral blend, and the signal is taken from
+    the regime-adjusted value, so BUY effectively means final ≥ 75 / m
+    (68.2 in a bull regime, 88.2 in a bear one). Signals are exactly what
+    they were when the multiplier scaled the score; only the stored score
+    changes, so it stops shifting every stock together when the regime flips
+    and the factor IC measures stock selection, not market timing.
+    """
+    weighted = sum(
+        _safe(factor_scores.get(name), 50.0) * weight for name, weight in WEIGHTS.items()
+    )
+    multiplier = REGIME_MULTIPLIER.get(regime, 1.0)
+
+    final = _finish(weighted, 1.0, disqualified, ml_prob)
+    signal = signal_for(_finish(weighted, multiplier, disqualified, ml_prob))
+    return final, signal, multiplier
+
+
 def calculate_final_score(
     fundamental: dict,
     technical:   dict,
@@ -448,41 +521,18 @@ def calculate_final_score(
     t_score, t_reasons = technical_score(technical)
     i_score, i_reasons = institutional_score(institutional)
     s_score, s_reasons = sentiment_score(sentiment)
-    sec_score, sec_reasons = sector_score(market, stock_meta.get("industry", ""))
+    sec_score, sec_reasons = sector_score(
+        market, stock_meta.get("classification") or stock_meta.get("industry", "")
+    )
     r_score, r_reasons, disqualified = risk_score(stock_meta, fundamental)
 
-    # Weighted sum
-    weighted = (
-        f_score   * WEIGHTS["fundamental"]   +
-        t_score   * WEIGHTS["technical"]     +
-        i_score   * WEIGHTS["institutional"] +
-        s_score   * WEIGHTS["sentiment"]     +
-        sec_score * WEIGHTS["sector"]        +
-        r_score   * WEIGHTS["risk"]
+    final, signal, multiplier = combine_factor_scores(
+        {
+            "fundamental": f_score, "technical": t_score, "institutional": i_score,
+            "sentiment": s_score, "sector": sec_score, "risk": r_score,
+        },
+        regime=regime, disqualified=disqualified, ml_prob=ml_prob,
     )
-
-    # Regime multiplier
-    multiplier = REGIME_MULTIPLIER.get(regime, 1.0)
-    weighted *= multiplier
-
-    # Blend with ML model probability (if available)
-    if ml_prob is not None:
-        ml_score = ml_prob * 100
-        final = weighted * 0.65 + ml_score * 0.35
-    else:
-        final = weighted
-
-    # Disqualified stocks cap at SELL
-    if disqualified:
-        final = min(final, 30.0)
-
-    final = round(_clamp(final), 1)
-
-    # Signal
-    if final >= 75:    signal = "BUY"
-    elif final >= 60:  signal = "WATCH"
-    elif final >= 40:  signal = "HOLD"
-    else:              signal = "SELL"
 
     all_reasons = f_reasons + t_reasons + i_reasons + s_reasons + sec_reasons + r_reasons
     # Keep top 5 reasons by absolute impact
@@ -509,4 +559,3 @@ def calculate_final_score(
     }
 
 
-import re  # needed for reason sorting — import here to avoid top-level circular issues

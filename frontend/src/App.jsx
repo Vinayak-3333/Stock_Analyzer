@@ -38,7 +38,24 @@ api.interceptors.request.use(config => {
 const fmt = (n, d=2) => n != null ? Number(n).toFixed(d) : '—'
 const fmtPct = n => n != null ? `${n > 0 ? '+' : ''}${fmt(n)}%` : '—'
 const fmtPrice = n => n != null ? `₹${Number(n).toLocaleString('en-IN', {minimumFractionDigits:2,maximumFractionDigits:2})}` : '—'
+// NSE timestamps arrive as naive IST ISO strings. Today → "14:35:12";
+// an earlier session → "28 Oct 16:00", so a stale price never reads as live.
+const fmtAsOf = iso => {
+  if (!iso) return null
+  const t = new Date(iso)
+  if (isNaN(t)) return null
+  const sameDay = t.toDateString() === new Date().toDateString()
+  return sameDay
+    ? t.toLocaleTimeString('en-IN', { hour12: false })
+    : t.toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit', hour12: false })
+}
 const scoreColor = s => s >= 75 ? 'var(--green)' : s >= 55 ? 'var(--blue)' : s <= 25 ? 'var(--red)' : 'var(--text-2)'
+// A stock's score ring/bar takes its colour from the signal, matching the
+// .signal-pill colours. The score is regime-neutral and the regime moves the
+// thresholds (DN-39), so in a bull market a BUY can score 68 — colouring by
+// score alone would show every such BUY as blue.
+const SIGNAL_COLOR = { BUY: 'var(--green)', WATCH: 'var(--blue)', HOLD: 'var(--text-2)', SELL: 'var(--red)' }
+const stockColor = (score, signal) => SIGNAL_COLOR[signal] || scoreColor(score)
 const newsScoreColor = s => s >= 60 ? 'var(--green)' : s <= 40 ? 'var(--red)' : 'var(--text-3)'
 const getNewsScore = s => {
   const raw = s?.news_score
@@ -92,11 +109,11 @@ function useCountUp(target, duration = 700) {
 }
 
 // ── ScoreRing — SVG radial score indicator ────────────────────────────────────
-function ScoreRing({ score, size = 56 }) {
+function ScoreRing({ score, signal, size = 56 }) {
   const stroke = 5
   const r = (size - stroke * 2) / 2
   const c = 2 * Math.PI * r
-  const color = scoreColor(score)
+  const color = stockColor(score, signal)
   const val = Math.max(0, Math.min(100, Number(score) || 0))
   return (
     <svg width={size} height={size} className="score-ring">
@@ -141,16 +158,18 @@ function NewsIcon({ sentiment }) {
 }
 
 // ── ScoreBar ──────────────────────────────────────────────────────────────────
-function ScoreBar({ score }) {
-  const color = scoreColor(score)
+function ScoreBar({ score, signal }) {
+  const color = stockColor(score, signal)
   return (
     <div style={{ display:'flex', alignItems:'center', gap:8 }}>
       <div className="score-bar-wrap">
         <div className="score-bar-bg">
           <div className="score-bar-fill" style={{
             width:`${score}%`,
-            background:`linear-gradient(90deg, ${color}99, ${color})`,
-            boxShadow:`0 0 6px ${color}66`,
+            // color is a CSS variable, so hex-alpha suffixes (`${color}99`) are
+            // invalid CSS and the whole fill was dropped; color-mix works on vars.
+            background:`linear-gradient(90deg, color-mix(in srgb, ${color} 60%, transparent), ${color})`,
+            boxShadow:`0 0 6px color-mix(in srgb, ${color} 40%, transparent)`,
           }} />
         </div>
       </div>
@@ -299,7 +318,7 @@ function PickCard({ stock, rank, onSelect }) {
             {stock.intraday_change ? fmtPct(stock.intraday_change) : '—'} today
           </div>
         </div>
-        <ScoreRing score={stock.score} />
+        <ScoreRing score={stock.score} signal={stock.signal} />
       </div>
       <FactorBars stock={stock} />
     </button>
@@ -346,7 +365,9 @@ function StockModal({ stock, onClose }) {
         : '—',
       cls: stock.analyst_rating <= 2 ? 'pos' : stock.analyst_rating >= 4 ? 'neg' : ''
     },
-    { k:'Delivery %',      v: stock.delivery_pct ? `${fmt(stock.delivery_pct,1)}%` : '—' },
+    { k:'Price as of',     v: stock.price_as_of ? `NSE ${fmtAsOf(stock.price_as_of)}` : 'Yahoo daily close' },
+    // NSE publishes delivery data only after the close.
+    { k:'Delivery % (prev. session)', v: stock.delivery_pct ? `${fmt(stock.delivery_pct,1)}%` : '—' },
     { k:'52W High',        v: fmtPrice(stock.high_52w) },
     { k:'52W Low',         v: fmtPrice(stock.low_52w) },
     { k:'% from High',     v: fmtPct(-stock.pct_from_52w_high), cls:'neg' },
@@ -375,7 +396,7 @@ function StockModal({ stock, onClose }) {
             </div>
           </div>
           <div style={{textAlign:'center', flexShrink:0, paddingTop:6}}>
-            <ScoreRing score={stock.score} size={84} />
+            <ScoreRing score={stock.score} signal={stock.signal} size={84} />
             <div style={{fontSize:10, color:'var(--text-3)', marginTop:4}}>Score /100</div>
           </div>
         </div>
@@ -543,7 +564,7 @@ function StocksTable({ stocks, filter, title, colorClass, query, onSelect }) {
               <tr key={s.symbol}>
                 <td className="symbol-cell" onClick={() => onSelect(s)}>{s.symbol}</td>
                 <td className="mono">{fmtPrice(s.price)}</td>
-                <td><ScoreBar score={s.score} /></td>
+                <td><ScoreBar score={s.score} signal={s.signal} /></td>
                 <td className={`mono ${s.rsi < 30 ? 'pos' : s.rsi > 70 ? 'neg' : ''}`}>{fmt(s.rsi,1)}</td>
                 <td className="mono">{fmt(s.adx,0)}</td>
                 <td className="mono">{fmt(s.atr_pct)}%</td>
@@ -835,6 +856,7 @@ export default function App() {
 
   const results = latest?.results || []
   const run     = latest?.run
+  const live    = latest?.live   // intraday live refresh of this run, if any
   const buys    = results.filter(r => r.signal === 'BUY')
   const sells   = results.filter(r => r.signal === 'SELL')
   const watches = results.filter(r => r.signal === 'WATCH')
@@ -903,7 +925,13 @@ export default function App() {
               <Clock size={12}/> next run in {fmtEta(nextRunAt - now)}
             </div>
           )}
-          {lastTime && <div className="last-update">Last run: {lastTime} IST</div>}
+          {live?.as_of && (
+            <div className="live-update"
+                 title={`Prices, technicals and scores re-scored on live NSE data at ${fmtAsOf(live.refreshed_at)} IST`}>
+              <span className="live-dot"/> Live · NSE {fmtAsOf(live.as_of)}
+            </div>
+          )}
+          {lastTime && <div className="last-update">Deep analysis: {lastTime} IST</div>}
           <button className="trigger-btn" onClick={triggerRun} disabled={isRunning || backendOff}>
             {isRunning
               ? <><RefreshCw size={14} style={{animation:'spin 1s linear infinite'}}/> Running...</>

@@ -45,6 +45,1169 @@ future you) can pick up without re-deriving context.
 | [DN-23](#dn-23) | 2026-10-25 | Phase 6 — merged `alt-approach` to `master`; `master` is no longer unauthenticated |
 | [DN-24](#dn-24) | 2026-10-26 | Download each symbol's Yahoo history once; quotes come from the 1y frame |
 | [DN-25](#dn-25) | 2026-10-26 | Store FII/DII every run, keyed by NSE's trading date, not `date.today()` |
+| [DN-26](#dn-26) | 2026-10-27 | Kubernetes on a separate k3s lab VM; the live VM is not touched until cutover |
+| [DN-27](#dn-27) | 2026-10-27 | Lab backend strips the scheduler at startup and has no Gmail secret, rather than a code flag or a custom image |
+| [DN-28](#dn-28) | 2026-10-28 | Keep the live VM on `e2-micro` — ~27 min per run is acceptable for two runs a day |
+| [DN-29](#dn-29) | 2026-10-29 | Date the live bar by NSE's timestamp, never the wall clock; keep it out of `raw_ohlcv` |
+| [DN-30](#dn-30) | 2026-10-29 | Intraday refresh re-scores only price-driven factors; the rest stay from the deep run |
+| [DN-31](#dn-31) | 2026-10-29 | Refresh writes a one-row `live_snapshot`, never `runs`; route 404s while the token is unset |
+| [DN-32](#dn-32) | 2026-10-30 | Names and industries from NSE `getSymbolData`, Tier 2 only, cached 30 days in the lake |
+| [DN-33](#dn-33) | 2026-10-30 | Sector keyword rules match whole words over the full NSE classification |
+| [DN-34](#dn-34) | 2026-10-30 | `raw_ohlcv` stays Yahoo; labels take NSE's bhavcopy first, gap-filled each run |
+| [DN-35](#dn-35) | 2026-10-30 | Date bhavcopy rows by the file's `DATE1`, never the URL |
+| [DN-36](#dn-36) | 2026-11-06 | Sector factor: per-stock sector-index momentum vs NIFTY; crude/rupee rules keyed on the regime's trend strings |
+| [DN-37](#dn-37) | 2026-11-28 | Derive a sector index from NSE's sector/industry when NSE gives none; NSE's own index always wins |
+| [DN-38](#dn-38) | 2026-11-29 | Labels: final-only (exit bhavcopy + 2 sessions), NSE session calendar, IST-aware counting, split correction; versioned full recompute; IC dedups instead of excluding lab runs |
+| [DN-39](#dn-39) | 2026-11-29 | Regime multiplier moves the signal thresholds, not the score; signals unchanged, score regime-neutral |
+| [DN-40](#dn-40) | 2026-11-29 | The k3s VM becomes the live host (email on, tailnet-only); old e2-micro stays as an unemailed fallback; pins from `master` only |
+
+---
+
+## 2026-11-29 (cutover) — the k3s VM becomes live
+
+### Decisions
+
+#### <a id="dn-40"></a>DN-40 — The k3s VM is the live host
+User's call, 2026-11-29, answers recorded as given:
+- **Live = `stockradar-k8s`** (the k3s "lab"). `deploy/k8s/lab/` keeps its
+  name so commands and runbooks still work.
+- **Email on:** both deep-run CronJobs call `/internal/run?email=true`;
+  Gmail keys (`GMAIL_SENDER`, `GMAIL_APP_PASSWORD`, `RECIPIENT_EMAIL`) go
+  into the `stockradar-secrets` Secret, set by hand on the VM.
+- **Access stays tailnet-only** (`tailscale serve`, no Funnel) — the user
+  is the only user.
+- **Old e2-micro = fallback, unemailed.** Fact: it runs the 2026-10-27
+  `master` image, which predates `SCHEDULER_ENABLED`, so its 09:15/15:30
+  runs cannot be switched off by env; blanking `GMAIL_APP_PASSWORD` makes
+  its `send_gmail` fail at login, so no email leaves it. Its runs still
+  happen there, harmlessly. Not pulled to new code: the first run on new
+  code is heavy for 1 GB (full v2 label recompute, 45-day bhavcopy
+  gap-fill, ~400 `getSymbolData` calls).
+- **Pins come from `master` builds only.** Every pin is now a production
+  deploy and there is no separate test cluster. Risky changes get a
+  dry run on a lake copy (`deploy/k8s/lab/diag/`) first.
+- **Branches:** `alt-approach` merged to `master`; the VM's checkout
+  follows `master` from here.
+
+**Order matters (risk: two emails from two code versions):** blank the
+old VM's Gmail first, then add Gmail to the cluster. Next scheduled run:
+Mon 2026-11-30 09:15 IST.
+
+**What this costs (judgment):** the lab was the safety net — every
+change of the last month was dry-run or deployed there before live. That
+net is gone. Not decided: whether to rebuild a small test environment
+later; for now diag scripts on lake copies stand in.
+
+### Open
+- Verify the first emailed run on the cluster (a manual run, or Monday
+  09:15): one email, subject `Regime …`, caveat above the BUY list.
+- GCP trial ends 2027-01-23 — now covers the live host itself.
+- `docs/DEPLOYMENT.md` and `docs/k8s/PLAN.md` still describe the cluster
+  as a lab; update when convenient.
+
+---
+
+## 2026-11-29 (close) — ranked pending list, next-session order
+
+Ranked risk first, per the working method (restate → risk first → label
+fact / judgment / assumption → ask, don't guess). Done or not, items 4 and
+the user-side actions are **as far as these notes record** — not checked.
+
+### Corrections to earlier entries today
+- "Risk's strength may be low-risk stocks holding up in a fall" is an
+  **assumption**: `risk_score` has not been read, so what it rewards is
+  unknown.
+- "~85% of BUY's underperformance is timing" holds for **5d only**
+  (−1.31% raw vs −0.22% same-day ≈ 83%); 10d is ≈ 92% (−1.96 vs −0.16).
+  Both rest on ~3–4 independent windows in one market phase: a direction,
+  not a measured share. Low confidence.
+
+### Pending, ranked
+
+| # | Item | Status (fact / judgment / unknown) | Why it matters |
+|---|---|---|---|
+| 1 | **Live emails send BUY signals with no demonstrated edge** | Fact: BUY 5d hit 38%, avg −1.31% (v2 labels, lab). Judgment: within-day edge is small (+0.02..+0.07 IC), sample thin | Real-user risk: anyone acting on the email acts on an unproven signal. Open question to the user: add an "unvalidated, low-confidence" note to the email? |
+| 2 | Live VM ~1 month behind | Fact: `master` last built 2026-10-27 (`8916899`). Assumption: live runs it — confirm with the VM check before merging | Users see old scoring (no v2 labels, names/industries, sector factor) |
+| 3 | First live run after the merge is heavy on 1 GB | Fact: full v2 label recompute, ≤45-day bhavcopy gap-fill, ≤400 `getSymbolData` calls. Judgment: OOM risk, swap the only buffer | Crash mid-run → partial/missing run, possibly a missed email. Deploy out of hours, trigger by hand, watch memory — not the 09:15 cron |
+| 4 | GCP trial ends 2027-01-23 (region move + billing upgrade) | Per notes; done or not: unknown — ask the user | Hard deadline; both VMs stop |
+| 5 | Risk factor (strongest, IC +0.12 / +0.18) not understood | Unknown what it rewards or whether it holds outside a falling market | If it is "low volatility wins in a sell-off", up-weighting it fails in the next rally. Read `risk_score`, then split its IC by phase (10-27..11-05 vs 11-06..) |
+| 6 | Neutral sector score is 58, not 50 | Fact per 2026-11-28; cause unverified | Shifts every stock ~+0.8 pts — small silent bias |
+| 7 | HFCL / STLTECH missing from the bhavcopy; PASHUPATI −58% label | Flagged; cause unknown | Possible wrong labels — data integrity |
+| 8 | Morning runs score 5–10 pts below afternoon runs | Fact (factor_ic diag [C]); cause unknown | If a 09:15 data-freshness gap, morning signals differ systematically |
+| 9 | Regime effect revisit; 7 empty tables; k8s plan steps 2–5; lab VM cost (~₹80/day); Tailscale key expiry 2027-04-24 | In notes | Low risk / housekeeping / design |
+
+### Decisions
+- **No factor reweighting on current evidence** — including boosting risk
+  or cutting fundamental. One sell-off would be overfit.
+- **Merge `alt-approach` → `master`: yes, but deploy live by hand** out of
+  market hours, first run triggered manually with memory watched.
+
+### Answers (same evening)
+1. GCP region move / billing upgrade: **not done** — item 4 stays open,
+   deadline 2027-01-23.
+2. Email caveat: **added** (`Analyzer.py` `SIGNAL_CAVEAT`), above the BUY
+   list. Wording is static and **dated** ("As of 29 Nov 2026"), quoting only
+   measured lab figures (5d BUY −1.3%, 38% hit, ≈ −0.2% vs same day), so it
+   cannot silently go stale-false; it says the sample is small and that the
+   list is a research screen. Chose static over per-email live numbers: no
+   extra compute in the email path on the 1 GB live VM. Reaches users only
+   with the `master` merge (the lab has no Gmail). Update or drop it only
+   when `/api/factor-ic` shows a different track record.
+3. Email subject: the 📈/📉 (it only compared BUY vs SELL counts, and
+   reads as market direction) replaced by **`Regime BULLISH|NEUTRAL|
+   BEARISH`**. Label comes from the results' `regime_multiplier` — what
+   actually set the thresholds — not from `market`, which is fetched after
+   the run while the regime is cached 1 h and can disagree. Fallback:
+   `market["market_trend"]`, then `UNKNOWN`. Judgment: the label is a
+   lagging trend classification (it flipped BULL on 11-06 near a top), not
+   a forecast; the subject says "Regime", not "Market".
+
+### Next session, in this order
+1. Live VM check (branch, image, `free -h`) → merge to `master` → manual
+   out-of-hours deploy and first run (items 2–3).
+2. ~~Item 1 decision~~ — caveat added; ships with the merge.
+3. Item 4: plan the GCP region move + billing upgrade (not done).
+4. Item 5 (read `risk_score`, phase split), then 6–8.
+
+### Suggestions
+- Rerun the IC check weekly so evidence accumulates across market
+  conditions instead of being judged once.
+
+---
+
+## 2026-11-29 (night) — regime multiplier moved to the thresholds
+
+### Decisions
+
+#### <a id="dn-39"></a>DN-39 — The regime moves the thresholds, not the score
+`combine_factor_scores` now returns the regime-neutral blend as the score
+and takes the signal from score × multiplier against the usual 75/60/40, so
+a bull-regime BUY needs a blend ≥ 68.2 and a bear one ≥ 88.2.
+
+**This does not fix BUY bunching on bull days, and was chosen knowing that.**
+`score × 1.10 ≥ 75` is the same test as `score ≥ 68.2`, so signals are
+identical — checked against the previous `hybrid.py` over 308,002 cases
+(random factors, all regimes, disqualified, ML blend, and a 1e-4 sweep
+around both boundaries): 0 mismatches. I had offered this option without
+saying so; the user chose it once that was clear. The gain is measurement:
+the stored score no longer shifts every stock together when the regime
+flips, so pooled IC and score deltas stop mixing in market timing, and
+the regime's effect on signals can be measured on its own before deciding
+to remove or shrink it (rejected for now: dropping the regime, a smaller
+fixed shift — both rest on one observed regime flip).
+
+Storage: `_regime_multiplier` goes into `factor_scores_json`, not a new
+column — DuckDB can refuse `ALTER TABLE` on a table with an index, and
+`score_history` has one. The key also marks a row as regime-neutral.
+
+### Shipped
+- `core/scoring/hybrid.py`: `signal_for()` + `_finish()`; the live refresh
+  uses the same `combine_factor_scores`, so it follows automatically.
+- `core/features/store.py`: `composite_score` (the fallback when
+  `final_score` is missing) is regime-neutral too; the pipeline fallback
+  applies the multiplier to the label only.
+- `Analyzer.py`: removed `MIN_SCORE = 60` from the email's BUY/WATCH
+  sections and subject. It could never bite under the old scores (a WATCH
+  implied ≥ 60) but would have silently dropped bull-regime WATCHes scoring
+  54.5–60 under the new ones.
+- `core/events/store.py`: writes `_regime_multiplier`.
+
+### Verified on the lab (`10f8708`, test run 2026-11-29 12:21–12:25)
+- 400 new `score_history` rows, all with `_regime_multiplier` 1.1;
+  BUY 43 / WATCH 242 / HOLD 34 / SELL 81; max score 73.8.
+- Re-deriving the signal from the **stored** score gave 1 mismatch, which
+  is the check's error, not the code's: blend 54.45 × 1.1 = 59.895 → 59.9 →
+  HOLD (old code: HOLD too), but the stored score is rounded to 54.5, and
+  54.5 × 1.1 = 60.0 → WATCH. **Anything re-deriving a signal from a stored
+  score must allow ±0.06 at the boundary, or recompute from the factors.**
+
+### Expect after deploy
+- In a bull regime scores read ~9% lower than before for the same signals.
+- The first run logs a one-off burst of score-change events vs the old
+  multiplied scores; regime flips no longer cause such bursts.
+- Pooled `ic` spans old and new rows until the window rolls past them
+  (~90 days); `ic_cross_sectional` is unaffected (constant per entry point).
+
+### Open
+- ~~Dashboard score colour~~ — fixed: the score ring and bar take the
+  signal's colour (same as `.signal-pill`), falling back to the score bands
+  only without a signal. First lab run's max score was 73.8, so under the
+  score bands no bull-regime BUY was green. Side effects: SELL is always
+  red (was grey for 26–39), HOLD always grey (was blue for 55–59). Factor
+  bars keep the score bands — factor values are regime-independent.
+- Lab screenshot confirmed the colours, and showed the **score bars had no
+  fill at all** — pre-existing since `1df9326`: `ScoreBar` appended hex
+  alpha (`${color}99`) to a CSS variable, giving `var(--green)99`, so the
+  browser dropped the background. Fixed with `color-mix()`.
+- Revisit removing or shrinking the regime effect once labels span more
+  than one regime flip.
+
+---
+
+## 2026-11-29 (late) — item 3: why BUY underperforms
+
+Ran `deploy/k8s/lab/diag/factor_ic.py` on a copy of the lab lake (v2 labels,
+10,026 deduped rows, 23 entry points 2026-10-27..11-18; 10d: 6,030 / 13).
+
+### Found
+- **The negative composite IC is market timing, not stock selection.**
+  Pooled IC (what `/api/factor-ic` reports): 5d −0.090, 10d −0.122. Within
+  each entry point the composite ranks correctly: mean cross-sectional IC
+  5d +0.021 (83% of days > 0), 10d +0.066 (100%). Across entry points,
+  avg score vs universe return correlates −0.59 (5d) / −0.73 (10d).
+- **Mechanism: the regime multiplier.** It went 1.00 → **1.10 on 11-06**,
+  right as forward universe returns turned from ~+2% to ~−2%. A ×1.10 lifts
+  every score that day, so BUY (≥75, i.e. blend ≥68.2) appears almost only
+  on 1.10 days — 485 of 488 5d BUY rows. BUY raw −1.31% (38% hit) but
+  **same-day excess only −0.22% (46%)**; at 10d −1.96% raw vs −0.16% excess
+  (55% hit). ~85% of BUY's underperformance is the day it was issued on.
+- **Per factor, cross-sectional (5d / 10d mean IC):** risk **+0.115 /
+  +0.176** (96% / 100% of days > 0, Q5−Q1 +1.5 / +2.9pp) — the only strong
+  one, at 10% weight. Sentiment +0.034 / +0.048, technical +0.012 / +0.030,
+  fundamental **−0.026 / −0.004**, institutional −0.022 / −0.024, sector ~0.
+- **Fundamental sets the ranking without predicting it:** 62–64% of the
+  blend's within-day variance (30% weight, widest spread). Leave it out and
+  cross-sectional IC rises 0.025 → 0.080 (5d), 0.071 → 0.122 (10d). It is
+  also what makes a BUY: BUYs sit +22 pts above their day on fundamental,
+  +20 on risk.
+- Institutional's pooled −0.21 / −0.31 and sector's +0.33 (10d) are almost
+  entirely day-level (cross-sectional ~0): market-wide FII/DII and sector
+  momentum move every stock together, so they act as timing inputs.
+- Unexplained: 35% of rows give no clean implied multiplier (score / blend
+  not ≈ 0.85/1.00/1.10) — likely the disqualified cap at 30, not checked.
+  Morning runs score ~5–10 pts lower than the afternoon ones on the same
+  days, and the early ones scored ~600–700 rows vs ~400.
+
+### Judgment, not proven
+- Sample is thin: ~3.5 weeks, one rally-then-fall, overlapping windows
+  (~3–4 independent 5d windows). Naive t-stats are meaningless here.
+- Fundamental near zero at 5–10d is expected — it is a months-horizon
+  factor. That is a horizon mismatch, not proof it is broken. Risk's
+  strength may be phase-specific (low-risk stocks holding up in a fall);
+  not yet split by phase.
+
+### Decisions
+- **No weight changes on this evidence.** Rerun once 20d labels have
+  several cohorts.
+
+### Shipped (same session)
+- **`/api/factor-ic` reports selection separately from timing** (`184cbf2`):
+  per horizon `ic_cross_sectional` (mean / % positive / entry points, groups
+  ≥ `MIN_XS_GROUP` = 20 rows), `timing_corr`, `entry_points`; per signal
+  `excess_vs_same_day_pct` and `hit_rate_vs_same_day_pct`. Existing keys
+  unchanged (the label diag scripts read `ic`). No frontend reads this
+  route — only the API. Verified on a lake copy
+  (`diag/factor_ic_api_check.py`): matches `diag/factor_ic.py` exactly.
+  Lab pinned to `184cbf2` and deployed; the live lab route returned the
+  same numbers (2026-11-29 11:59). With one 20d entry point, its `pct_positive`
+  is 0 or 100 by construction — read `entry_points` first.
+
+### Open
+- Regime multiplier design (scales absolute scores → BUY count tracks the
+  regime label, which flipped BULL near a top). Options: drop it, move it to
+  the thresholds, or make signals cross-sectional. User's call.
+- ~~`/api/factor-ic` headlines the pooled IC~~ — done, `184cbf2`.
+- Split the risk factor's IC by phase (10-27..11-05 vs 11-06..).
+
+---
+
+## 2026-11-29 (later) — CLAUDE.md drift, last env backfill removed
+
+### Shipped
+- **CLAUDE.md brought up to date** (item 1 of the next-session list):
+  auth is on both branches (DN-23); `.env` is the only config source
+  (DN-11); Deployment now describes CI on `master` + `alt-approach`, the
+  live GCP `e2-micro` + Funnel host and the k3s lab with its pin order;
+  run commands are the live/lab ones instead of `start.bat` / NAS compose;
+  dev machine is Linux. The Windows-only bits in `api.py` (`PYTHONUTF8`,
+  `WinError 10054` filter) are described as harmless leftovers, not removed.
+- **`core/pipeline.py` no longer backfills env from `.env.nas.example`**
+  (item 2). DN-11 removed it from `api.py` only.
+
+### Found
+- The removed backfill was behaviour-neutral, checked rather than assumed:
+  the only keys it supplied that `.env` lacks are `DEEP_ANALYSIS_COUNT=400`
+  and `FUNDAMENTALS_CACHE_TTL_DAYS=7`, both identical to the code defaults.
+  The file is gitignored and CI builds from a git checkout, so it never
+  reached the live or lab images — only local runs ever read it.
+
+### Decisions
+- Left `start.bat`, `docker-compose.nas.yml`, `docker-compose.cloud.yml` and
+  `frontend/vercel.json` in the repo, listed in CLAUDE.md as leftovers
+  rather than deleted. Deleting them is a separate cleanup; not in scope.
+
+### Open
+- The pipeline change builds an `alt-approach` `:<sha>` image; no lab pin
+  for it on its own — it rides along with the next pin.
+- Next: item 3 (per-factor IC on the v2 labels), then the master merge.
+
+---
+
+## 2026-11-29
+
+Audited the forward-return labels (`core/backtest/labels.py`) on the lab
+lake for split/bonus corruption, ran `label_mismatch.py`, then rewrote the
+label rules (DN-38). **Not yet run anywhere:** no pandas/duckdb on the dev
+machine, so the code is only syntax-checked; `diag/label_recompute.py` is
+the test, on a lake copy, before deploy.
+
+### Shipped (uncommitted)
+- `core/backtest/labels.py` rewritten in pandas (DN-38): `compute_labels`,
+  `recompute_all`, `_adjustment_steps`; `backfill_labels(conn=None)` and
+  `compute_factor_ic(..., conn=None)` keep their call signatures.
+  `LABEL_VERSION = 2` in a new `lake_meta` table triggers a one-off full
+  recompute on the first backfill after deploy.
+- `deploy/k8s/lab/diag/label_recompute.py`: dry run of the new rules on a
+  copy of the lake (old vs new labels, IC before/after, steps accepted,
+  idempotence and no-NaN checks).
+
+### Found — `label_mismatch.py` (lab, 12,294 5d / 8,287 10d / 1,525 20d labels)
+- **Mismatches cluster by exit date, not scoring date.** ~35–38% of rows
+  mismatch for scoring dates whose horizon ends on **11-20, 11-26, 11-27**
+  (5d: 11-13/18/19; 10d: 11-05/11/12; 20d: 10-28 at 20%); a smaller cluster
+  ends 11-06. Every other date is 0–5%. (Exit dates counted on the
+  bhavcopy calendar by hand.)
+- 30% of mismatches equal a Yahoo-only recompute (5d 331/1,119; 20d
+  138/161); the rest match no rule. **Cause (inference):** a run on or
+  just after the exit day found no bhavcopy for it yet, used Yahoo's close
+  for that session, and COALESCE froze it. The unmatched rows are the same
+  thing after `_store_ohlcv`'s `INSERT OR REPLACE` rewrote those Yahoo rows.
+- Small: "h-1" (23/19) fits labels counted while a phantom weekend
+  bhavcopy row existed (pre-DN-35); "h+1" (5/3) fits a session gap-filled
+  later. Missing sessions in a window explain only 1–2%; no weekend Yahoo
+  rows exist.
+- HFCL and STLTECH have **no bhavcopy rows at all** — their labels are
+  pure Yahoo. Not investigated.
+
+### Found (verified on lab data unless marked)
+- **Splits/bonus issues do corrupt labels.** Entry (`score_history.price`,
+  NSE live) and exit (bhavcopy close) are both unadjusted; nothing adjusts
+  them. KMEW 1:5 on 11-06: stored 5d **−78.5%**, real ≈ **+7.5%**.
+  CONCORDBIO 1:2 on 11-04: −48.3% vs ≈ +3.4%.
+- **NSE's bhavcopy `prev_close` is NOT adjusted on ex-dates** (KMEW,
+  CONCORDBIO), so it can't detect corporate actions. CCAVENUE (10×,
+  10-19) was the exception. Two earlier detectors built on that premise
+  were wrong and were discarded.
+- **Working detector:** step in Yahoo(adjusted)/NSE(unadjusted) close.
+  Found 15 steps / 12 symbols: 7 clean (AASTHA, BLSE, BUILDPRO,
+  CONCORDBIO, JSWDULUX, KMEW, MOLDTKPAC), 3 self-cancelling pairs
+  (BANSALWIRE, BONLON, SHIVAMAUTO — judgment: Yahoo glitches), 2 drops
+  on the last date (GEOJITFSL, SOLARWORLD — unknown). A fix must accept
+  only non-reversing steps. Blind where Yahoo has no rows (PASHUPATI
+  −58% on 11-13 unexplained — needs NSE corporate-actions check).
+- **Impact is small in aggregate:** labels off >10pp: 10 (5d), 7 (10d),
+  2 (20d); IC and signal averages move ≤0.05pp. Severity **medium**, not
+  high as first judged.
+- **Bigger unknown: 9–11% of stored labels ≠ a bhavcopy-only recompute**
+  (e.g. GFLLIMITED +0.5 vs +18.8, OAL −12.0 vs +6.4, not splits). Cause
+  unverified: Yahoo-fill rows, or labels frozen (COALESCE) before
+  `backfill_bhavcopy` completed sessions. `diag/label_mismatch.py`
+  written to decide.
+- **Morning-run horizon bias:** 09:15 entries are intraday (7.2% are
+  still the previous close), but counting starts the next session, so a
+  "5d" morning label spans ~5.9 sessions vs ~5 for 15:30 runs (estimate).
+  Late-night lab runs are correct only because `scored_at` is UTC.
+- **Duplicates:** 12,244 5d rows = 8,634 unique symbol-days (two runs a
+  day + ~2,700 lab test-run rows), and windows overlap — effective sample
+  is much smaller than n.
+- One session between 11-06 and 11-09 is missing from `raw_bhavcopy`
+  (~875 stocks' 11-09 `prev_close` ≠ 11-06 close). Assumed, not
+  verified: the Muhurat session (Sun 11-08) dropped by DN-35's
+  weekend filter. Missing weekdays 10-02, 10-20, 11-10, 11-24 look like
+  holidays — verify against NSE's 2026 list.
+- **Outside the label question, flag:** at 5d/10d, BUY averaged −1.25% /
+  −1.90% with 39–41% hit rate, below HOLD and SELL; composite IC −0.08 /
+  −0.12 (20d +0.12, no BUY rows). Low–moderate confidence (one regime,
+  overlapping samples). Revisit after labels are fixed.
+
+### Decisions
+#### <a id="dn-38"></a>DN-38 — Label rules: final-only, NSE calendar, IST counting, split correction
+- **Final only.** A horizon is written once its exit session's bhavcopy is
+  in the lake and 2 more sessions (`CONFIRM_SESSIONS`) have followed. This
+  is the fix for the mismatch above: never label from a provisional close.
+  The extra 2 sessions let a split *on* the exit day be confirmed. Cost:
+  every label arrives 2 sessions later — irrelevant for IC.
+- **Sessions = bhavcopy dates with ≥500 rows**, not each symbol's own rows,
+  so one symbol's data gap can't stretch its window; a missing exit price
+  gives NULL. Yahoo fills only sessions the calendar has (settled EOD).
+  The Muhurat session stays out of the calendar (DN-35 drops weekend rows)
+  — unverified whether NSE publishes a bhavcopy for it.
+- **IST-aware counting.** `scored_at` is naive UTC; +5:30 is exact (no
+  DST, no tz database). Scored ≥15:30 IST → session 1 is the next session;
+  earlier (09:15, pre-open, early-morning lab runs) → the scoring day is
+  session 1. Removes the ~1-session stretch on morning labels and the
+  UTC-date error for runs between 00:00 and 05:30 IST.
+- **Split/bonus correction** from persistent steps in log(Yahoo/NSE)
+  close: >8% (a 1:10 bonus is 9.1%), median of 3 sessions each side; two
+  steps that cancel are a Yahoo glitch and both are dropped; a survivor
+  must persist to the latest data. (First version used a fixed 3–8
+  session look-around; dry run 1 showed BANSALWIRE / SHIVAMAUTO / SMLMAH
+  glitches last 7–10+ sessions and slipped through. Detector now reads
+  120 days so both halves of a pair like BONLON's are visible.) Applied to NSE exit prices with ex-date in (entry basis,
+  exit]. Rejected: NSE `prev_close` (not adjusted on ex-dates), NSE's
+  corporate-actions API (another endpoint to keep alive; revisit for the
+  Yahoo-blind cases like PASHUPATI). Dividends <8% are not corrected.
+- **Recompute via `LABEL_VERSION`**, not a manual script: the backend holds
+  the DuckDB lock, so an external writer can't run, and the version check
+  works on the lab and the live VM alike. The old labels are wrong and
+  fully derivable from raw tables, so overwriting loses nothing useful.
+- **Dedup in the IC report instead of excluding lab runs.** There is no
+  marker for a lab test run, and their labels aren't wrong — the problem
+  was double counting. One row per symbol per (IST date, before/after the
+  close), latest wins. Overlapping windows remain.
+
+### Open
+- Dry run 1 (lab): crashed writing `lake_meta` (created only by
+  `backfill_labels`; fixed) after accepting 13 steps — the 7 genuine ones
+  with the right factors (KMEW x5, CONCORDBIO x2, JSWDULUX x10 …) plus
+  glitch pairs (fixed, see DN-38). Stored-label IC with dedup
+  12,294 → 11,220 rows: 5d −0.086, 10d −0.123, 20d +0.107.
+- Dry run 2 (lab): steps now 8 — the 7 genuine + AASTHA (09-28 x2,
+  visible with the 120-day window) + **BONLON 11-16 x0.8927 still alone**
+  (partner not found; ratio dump added to decide). Recompute: 5d 12,294 →
+  11,100 (1,197 now NULL awaiting confirmation, 4,197 changed — mostly
+  the morning-horizon shift, >10pp: 33); KMEW 5d −78.5 → +3.5,
+  CONCORDBIO −48 → +3.5. 20d: 741 unchanged, 784 pending.
+  **IC on recomputed labels barely moves:** 5d −0.090, 10d −0.122; BUY
+  still worst (5d −1.31%, 38% hit; 10d −1.96%, 44%). The BUY problem is
+  not a label artefact. 20d (+0.179, n=633, ~one cohort, no BUY) is not
+  evidence either way.
+  Then crashed in the second-pass `backfill_labels`: ambiguous column in
+  the COALESCE update — would have failed every backfill after deploy.
+  Fixed (`score_history.` prefix).
+- Dry run 3 (lab): **clean** — second pass added=0 changed=0, NaN 0;
+  same recompute numbers as run 2. BONLON ratio dump: exactly 1.0000
+  09-15..11-13, **0.8927 for 11-16..11-23, 1.0000 on 11-25**, no Yahoo
+  rows after. A real action shifts every earlier row and persists, so
+  this is a Yahoo glitch whose reversal sat on the last Yahoo row (too
+  recent to be a candidate) while a 3-point end median still read the
+  glitch. Persistence now needs *every* point after a step within
+  STEP_THRESHOLD/2 (real ones are flat to the paisa). Trade-off: a one-day
+  glitch just after a real split drops that correction — a missed
+  correction is the safer failure.
+- Dry run 4 (lab, `bc9cb57`): **clean.** 7 steps — AASTHA, BLSE,
+  BUILDPRO, CONCORDBIO, JSWDULUX, KMEW, MOLDTKPAC, all integer factors;
+  BONLON gone. Recompute counts identical to runs 2/3 (BONLON's step
+  touched no stored label); second pass added=0 changed=0 NaN=0. IC on
+  recomputed labels unchanged: 5d −0.090, 10d −0.122, BUY still worst.
+  Remaining >10pp movers (HMAAGRO, BALAXI) are morning-run horizon shifts
+  on volatile smallcaps, not corporate actions — not checked one by one.
+  Note: the copy step must `rm -f` the old `/tmp/lk.duckdb.wal` first, or
+  a stale WAL survives when the live lake has none.
+- **Deployed to the lab** (pin `801e17f` → images `bc9cb57`). Backend log
+  2026-11-29 01:51:41: `Labels recomputed under version 2`, counts
+  identical to dry run 4 (5d 12,294 → 11,100; 10d 8,287 → 7,104; 20d
+  1,525 → 741, 784 pending). Live VM not yet moved.
+- **Next session, in this order** (agreed 2026-11-29; items 1–2 done later the same day):
+  1. ~~CLAUDE.md drift~~: auth line still says `master` is unauthenticated
+     (wrong since DN-23); `.env.nas.example` backfill sentence (wrong since
+     DN-11); "Development happens on Windows" (now Linux dev machine, GCP
+     VMs); Deployment section is Vercel/NAS (Vercel dropped in DN-16; CI
+     builds `master` + `alt-approach`; live = GCP e2-micro + Funnel,
+     DN-21/22; lab = k3s, DN-26); `start.bat` / NAS compose as run commands.
+  2. ~~Code~~: `core/pipeline.py:33-39` still backfills env from the gitignored
+     `.env.nas.example` — DN-11 removed it from `api.py` only. Delete it.
+  3. ~~BUY underperformance~~ (done — timing via the regime multiplier, see 2026-11-29 late): per-factor IC breakdown on the v2 labels to find
+     which factor inverts the composite at 5d/10d.
+- **Merge `alt-approach` → `master` (live VM) deferred** until the pending
+  items above are done — user's call, 2026-11-29. `alt-approach` is 46+
+  commits ahead. Confirm which branch the live VM runs before merging.
+- (folded into item 3 above) Re-check the BUY-underperforms finding on the recomputed labels.
+- HFCL/STLTECH missing from the bhavcopy; PASHUPATI −58% unexplained.
+
+---
+
+## 2026-11-28
+
+Closed the open option from 11-06: stocks with no sectoral index now get
+one derived from NSE's classification (`5e2f3ef`), verified on the lab.
+
+### Shipped
+- **`_resolve_sector_index`** (`core/pipeline.py`): NSE's own
+  `pdSectorInd` wins when it is a real sector; otherwise the index comes
+  from `(sector, industry)` splits, then sector-wide maps, then
+  sector-rest maps. The reason string names the index and tags it
+  `mapped` when derived (`hybrid.py`). Lab classification data: 707 of
+  the 1,059 stocks without an index now get one.
+- Lab pinned to `5e2f3ef` in `2f1228f`.
+
+### Found
+- **The pin wasn't live at first.** Run 43 (11-27 15:34 cron) and the
+  first check job `sector-check-4` ran on `972bc3f`: the pin was pushed
+  but not `git pull` + `apply -k`'d on the VM. Check the deployed image
+  (`get deploy … -o jsonpath=…image`) before reading a check run.
+  `sector-check-4` left no run row of its own. Assumed (not verified)
+  that the rollout restarted the backend before or during its run.
+- **Lab run 12 (`sector-check-5`, run id 44, 11-28 22:24–22:27 IST, on
+  `5e2f3ef`) verifies DN-37**: 400/1,951 in ~3 min, no errors. Compared
+  with run 43:
+  - stocks on the neutral sector score (58): **247 → 86**
+  - sector reasons in top-5 lists: **68 → 209, of which 104 `mapped`**
+    (a lower bound: only the top 5 reasons are stored)
+  - largest mapped groups: CHEMICALS 29, PHARMA 18, AUTO 13, IT 11,
+    CAPITAL MARKETS 8, REALTY 6, INDIA DEFENCE 5. No unknown index name
+    showed up, so every map target matched an `allIndices` name.
+  - signals BUY 43 → 33, SELL 91 → 85, HOLD 25 → 39. Not attributable to
+    DN-37 alone: run 44 is on a different (non-trading) day and NIFTY 50's
+    1-month change was +12.8% (run 11: +8.8%). Of the indices the log line
+    prints, only BANK (+16.2) and FMCG (+14.8) beat it; FIN SERVICES,
+    REALTY and CAPITAL MARKETS also beat it per the reasons, but the log
+    doesn't print them. The score at 43 grew 31 → 131 as many sectors lag.
+    Judgment: consistent with a large-cap-led month, not a bug.
+- `Index 1m change` logs twice per run (22:24:02 in Tier 2, 22:27:07
+  after it, presumably the market-conditions call re-reading `allIndices`).
+  Harmless; an extra cached call at most.
+
+### Decisions
+#### <a id="dn-37"></a>DN-37 — Derive a sector index from NSE's classification
+- **Why now:** ~74% of the shortlist had no real sector index (blank or a
+  broad index after DN-36), so the 10% sector factor was neutral for most
+  stocks: run 43 had 247 of 400 on one value.
+- **NSE's own index always wins**, even when it looks wrong (Capital
+  Goods → NIFTY METAL). This only fills gaps; it doesn't overrule NSE.
+- **Left neutral on purpose:** Capital Goods outside defence (the nearest
+  index, NIFTY INDIA MANUFACTURING, mixes autos, pharma and metals),
+  Textiles, commercial services, Forest Materials, Telecom, Diversified,
+  Utilities and non-cement building materials. There is no honest sector
+  index for these, and a wrong index is worse than neutral.
+- The mapping was reviewed against the lab's 1,427 classified stocks.
+  Every target is a live `allIndices` name, and run 12 confirmed it.
+
+### Open
+- The neutral sector score is 58, not 50. Unverified guess: one of the
+  breadth/crude/rupee rules shifts every stock together. Check which rule
+  (or whether the base isn't 50) in `sector_score` when convenient.
+- Seven removed tables are still in the lakes (carried over from 11-06).
+
+---
+
+## 2026-11-06
+
+Fixed the sector factor, which run 7 showed was a constant (every stock 65.0),
+then cleared four small carried-over items.
+
+### Shipped
+- **Momentum is now per stock.** `regime.py` emits `index_change_1m`
+  (every NSE index's 1-month % change from `allIndices`, `last` vs
+  `oneMonthAgoVal`, NSE's `perChange30d` as fallback). Tier 2 carries each
+  stock's `sector_index` (already fetched by `getSymbolData`, previously
+  dropped) into the quote, and `pipeline._sector_momentum` gives the
+  sector index's 1-month return minus NIFTY 50's, in percentage points.
+  No sectoral index, or NSE down → `None` → neutral.
+- **Crude:** `sector_score` now reads `'RISING'` / `'FALLING'` instead of
+  comparing the string to `1` / `-1`.
+- **Rupee:** reads `usdinr_trend` (`'WEAKENING'` → exporters +5, importers
+  −5) instead of the never-emitted `usdinr_regime`.
+- The ±7 momentum steps and the falling-crude / importer rules now add a
+  reason, so the dashboard shows why a sector score moved.
+- `index_change_1m` is kept out of the `r_*` features and out of the
+  market payload stored with each run (~100 indices, scoring-only).
+
+**Cleanups**
+- Dropped the unused `sector_1m_return` read from `sector_score`.
+- `store.py`'s fallback composite: sector part is now a plain neutral 50.
+  It was the all-sector 1-day average — market mood, the same for every
+  stock, already covered by the regime multiplier — and was the value
+  mis-fed to the scorer as momentum. Only used when `final_score` is
+  missing.
+- **Lake schema: removed the 7 tables nothing writes** (`raw_options`,
+  `raw_news`, `raw_macro`, `raw_fundamentals`, `feature_snapshots`,
+  `backtest_runs`, `alert_history`) and their 3 indexes, per DN-08.
+  Re-grepped first: no reader or writer anywhere. **No `DROP`** —
+  existing lakes keep the empty tables; dropping blind on the lab / VM
+  lakes, which can't be inspected from here, wasn't worth the risk.
+  `raw_options_summary` stays: the 10-26 note called it never-written, but
+  `nse.run_full_collection()` (the module's manual CLI) does write it;
+  scheduled runs don't. Commented as such.
+- README architecture diagram: lake box lists the real tables; collector
+  box no longer names the four collectors deleted on 10-24.
+- **`.gitattributes`** (`* text=auto eol=lf`, `.bat`/`.cmd` CRLF). The
+  index was already all LF; four files (`Analyzer.py`, `CLAUDE.md`,
+  `nse.py`, `institutional.py`) showed 3,000+ changed lines that were
+  pure CRLF from a Windows save (diff ignoring CR: empty). Stripped the
+  CRs, and git now normalises on commit regardless of editor.
+
+### Found
+- **The constant had a fourth cause, worse than the three listed on
+  10-30.** `market_for_score["sector_momentum"]` was `features["sector_score"]`,
+  the *0–100 score* `store.py` makes (`50 + avg × 5`), not a % change. The
+  rule's `> 3` was therefore always true: +15 for every stock, every run
+  (50 + 15 = 65, the run-7 value). The all-sector average was never the
+  bug that mattered.
+- Verified with a stdlib harness over the real functions (no deps or NSE
+  on this machine): IT with a sector +3.8pp ahead of NIFTY, rising crude and
+  a weakening rupee → 75; a bank whose sector lags 3.8pp → 35; auto with
+  rising crude → 39; refiner with a weakening rupee → 45; "Capital Markets"
+  no longer matches the IT rule → 50.
+
+- **Lab check run `sector-check-1` (00:53 IST) crashed before scoring**:
+  `TypeError: type str doesn't define __round__ method` in
+  `fetch_traded_quotes`. NSE's `live-analysis-stocksTraded` now sends
+  `totalTradedVolume` as a **string**; `"1.2" * 100_000` is string
+  repetition, so `round()` failed and the whole run died after symbol
+  resolution. Not caused by DN-36 — any run would have hit it (the
+  intraday refresh too). Fixed with `_nse_number()`: every numeric field
+  of that feed is parsed (commas, `"-"`, strings), never trusted by JSON
+  type. Same lesson as the 10-30 `meta` drop: NSE changes its payloads
+  without notice.
+
+- **Lab run 10 (`sector-check-2`, on `900d039`) verified DN-36**: 400
+  results, sector factor now takes 6 values (35/43/47/50/57/65) instead
+  of a constant 65; 142 "Sector beat/lagged NIFTY" reasons in top-5 lists.
+  Per index: IT +7.2pp → 65, Metal −8.0, FMCG −4.5, Bank −3.2, Pharma −3.1
+  → 35; Infra / Fin Services / Auto at 47 (lagged 0–1pp). Every
+  `pdSectorInd` name matched an `allIndices` name — no mapping needed.
+  Crude and rupee were both STABLE, so those rules didn't fire.
+- **But 82 of 400 had `NIFTY 500` as their "sector index"** — a broad
+  index — and all got −15 (NIFTY 500 vs NIFTY 50 = mid/small vs large
+  caps). 191 had no index at all. Fixed: broad/size indices
+  (`NIFTY 50/100/200/500`, `NEXT 50`, `MIDCAP*`, `SMALLCAP*`, `MICROCAP*`,
+  `LARGEMIDCAP*`, `TOTAL MARKET`) count as no sector → neutral. The run
+  also now logs `Index 1m change: …` once, to see the raw numbers (NIFTY
+  500 and PHARMA both showed −3.1pp in run 10 — probably coincidence,
+  the log will tell).
+
+- **Lab run 11 (`sector-check-3`, on `972bc3f`) verified the broad-index
+  fix**: all 85 `NIFTY 500` stocks now 50 (were 35); real sectors
+  unchanged. Run took ~3 min, prices NSE-only (764 index + 1,050
+  traded). `Index 1m change: NIFTY 50 +8.8% | 500 +5.7 AUTO +8.6 BANK
+  +5.6 FMCG +4.2 IT +16.0 METAL +0.8 PHARMA +5.7`. The 500/Pharma tie is
+  a coincidence: raw `last`/`oneMonthAgoVal` differ (23224.7/21971.6 vs
+  27607.6/26117.1 → 5.70 vs 5.71, matching NSE's `perChange30d`). This
+  also confirms `oneMonthAgoVal` is the live field name.
+
+### Decisions
+#### <a id="dn-36"></a>DN-36 — Sector factor: own sector index vs NIFTY; trend strings drive crude/rupee
+- **Momentum = sector index 1-month return − NIFTY 50's.** The rule's
+  thresholds (±1, ±3) suit a relative monthly return; a 1-day change
+  would be noise, and an absolute return would just repeat the market
+  regime the multiplier already applies. Source is `allIndices`, which the
+  regime already fetches every run, so this costs no extra call. Stocks
+  whose `pdSectorInd` is blank or `NIFTY 50` get neutral, not a guess.
+- **Crude trend stands in for the price level.** The rules were written
+  for crude above 90 / below 70; the regime gives the 1-month direction
+  (±5%). Used the direction rather than adding a level: what moves Indian
+  input costs and sentiment is the change, and the 90/70 dollar levels
+  date from a different price range. Revisit if a level rule is wanted.
+- **Broad indices are "no sector", not a size signal** (user's call,
+  2026-11-06). Rejected for now: deriving a sector index from NSE's
+  `sector` field for the ~270 stocks with none — a bigger change to the
+  scores, would need a mapping table reviewed first. Stays open.
+- **No `STRENGTHENING` rupee rule** — the original had only the weak-rupee
+  branch; kept it one-sided rather than invent a new rule in a bug fix.
+
+### Open
+- Lab pinned to `6327c3e` in `f1d3fc6`, then to `900d039` (stocksTraded fix) after
+  the check run crashed, then to `972bc3f` (broad indices neutral). Applied
+  with `kubectl apply -k deploy/k8s/lab` once the pin was on `alt-approach`.
+- Option: derive a sector index from NSE's `sector` field for the ~270 of
+  400 stocks with no real sector index (they're neutral today).
+  **Done** — DN-37, verified in run 12 (2026-11-28).
+- **Every score moves** on the next deep run (the sector factor is 10%,
+  and it was +15 for everyone). Verify on the lab: sector factors spread
+  instead of all 65; the `Sector beat/lagged NIFTY` reasons appear; no
+  `allIndices gave no 1-month values` warning. **Done** — runs 10/11.
+- The seven removed tables still exist, empty, in the lab and live-VM
+  lakes. Drop them by hand if wanted (`DROP TABLE IF EXISTS …`) after
+  checking they're empty.
+
+---
+
+## 2026-10-30
+
+Fixed audit defect #2 (every result: `company_name == symbol`,
+`industry == "Unknown"`). Earlier the same day: lab verification of the
+live refresh and the 09:15 / 15:30 race fix, recorded under 2026-10-29.
+
+### Found
+- **The defect was bigger than display.** The company name is also the
+  news-search query (`analyse_symbol` → sentiment), so sentiment has been
+  searching Google News by ticker. And the industry string feeds the sector
+  factor's crude/rupee rules, which never fired because it was always empty.
+- **The fallbacks never fired either:** with `meta` gone, `companyName`
+  defaulted to the symbol, which is truthy, so
+  `quote.get("companyName") or features.get("f_company_name")` threw away
+  the Yahoo `longName` that Tier 2 had already fetched.
+- **`quote-equity` answers 403** on a session that works for every other NSE
+  endpoint, so the endpoint is retired. It was only the live fallback for
+  delivery %: the bhavcopy in the lake supplies it (400/400 in run 6), so
+  nothing visible broke. A symbol missing from the bhavcopy now gets no
+  delivery %. Not fixed; `getSymbolData` carries delivery too if it's ever
+  needed.
+- **The old substring rules would have mis-scored once industry was
+  filled:** "IT" matched "Capital Markets" (CDSL) and "Utility Vehicles"
+  (Maruti, +5 as an IT exporter).
+- `sector_momentum` (the sector factor's largest term, ±15) is the
+  **average of all sector indices**, not the stock's own sector
+  (`store.py`). Now that `symbol_meta.sector_index` is stored (e.g.
+  `NIFTY IT`), it could be per-stock. Not changed: it would move every
+  sector score.
+
+### Shipped
+- `get_symbol_meta()` (`core/collectors/nse.py`) + lake table
+  `symbol_meta`: company name, macro, sector, industry, basic industry and
+  sector index per symbol. Called once before Tier 2 for the shortlist and
+  merged into the quotes, so the result, news search and scoring all see it.
+  Tested against live NSE: cold 5 symbols in 3.1 s, warm all cached; unknown
+  symbols are skipped and keep the fallbacks (Yahoo `longName`, then the
+  symbol; industry "Unknown").
+- Quote builders leave `companyName` empty instead of the symbol, so the
+  fallback chain works.
+- `sector_score` gets `classification` (`sector / industry / basic
+  industry`) and matches whole words.
+- `_verify_security.py` 62/62.
+
+### <a id="dn-32"></a>DN-32 — `getSymbolData`, Tier 2 only, cached 30 days
+NSE's quote-page API (`NextApi/apiClient/GetQuoteApi?functionName=getSymbolData`)
+has the real name and NSE's own four-level classification. **Rejected:**
+`EQUITY_L.csv`, which is already downloaded each run and has names but no
+industry. Yahoo's `info` sector/industry is US-style ("Technology") and
+doesn't match the NSE vocabulary or the sector indices. Only the ~400 Tier-2
+symbols are fetched, because only they reach results and news. That's ~400
+calls on the first run, then only shortlist newcomers.
+`SYMBOL_META_TTL_DAYS` (default 30) because a classification rarely changes.
+
+### <a id="dn-33"></a>DN-33 — Whole-word keyword rules over the full classification
+The rules match `sector / industry / basic industry` joined, because a
+single level loses information: Dabur's industry "Personal Products" says
+nothing about FMCG, its sector does. Matching is whole-word to stop the
+substring hits above. Keyword lists were mapped onto NSE's vocabulary
+("Fast Moving Consumer Goods" = FMCG, "Airline" = aviation) and otherwise
+kept as written, including the low-crude bonus leaving aviation out.
+**Scores change by design:** stocks in matching sectors now get the
+±5–8 crude/rupee adjustments to the sector factor (10% weight), which no
+stock has received since NSE dropped `meta`.
+
+### Audit defect #3 (`raw_ohlcv` is 100% Yahoo)
+**Found**
+- The defect as written wasn't the problem. `raw_ohlcv` holds the Yahoo
+  histories the indicators run on, fetched with `auto_adjust=True`
+  (dividend/split-adjusted, rewritten on every corporate action). The only
+  `nse_live` writer, `run_full_collection`, dated live quotes by the wall
+  clock: enabling it would have put unfinished bars into the labels.
+- **The real problem was the labels.** They took `MAX(close)` over the
+  bhavcopy and Yahoo. Yahoo vs bhavcopy on 2,919 overlapping rows (local
+  lake): 89.4% within 0.5%, 3.1% off by ≥2% (splits: MWL −90%, GOODLUCK
+  −66.7%, TDPOWERSYS −50%), Yahoo lower in 23% (dividends), **higher in
+  62 rows (up to +5.6%), which `MAX` picked**. And the bhavcopy only had
+  the sessions a run happened to save: 5 dates locally, 2 on the lab.
+- **Phantom bhavcopy sessions.** NSE serves the previous session's file
+  under some non-trading days' URLs (Sun 25 Oct → 23 Oct data, holiday
+  2 Oct → 1 Oct). A missing file returns HTML with status 200, not a 404.
+  `fetch_bhavcopy` stamped rows with the URL date, so a Monday 09:15 run
+  (today's file not out yet, walk back to Sunday) stored Friday's prices
+  as a Sunday session in `raw_bhavcopy` and `raw_delivery`. That shifts
+  the trading-day count behind every label. Likely on the live VM (26 Oct
+  09:15 run); the lab has none.
+- `raw_bhavcopy.series` was stored space-padded (`' EQ'`). Harmless:
+  every reader stripped it.
+
+**Shipped**
+- `_bhavcopy_file()`: dates rows by `DATE1` and treats an HTML body as
+  missing. `fetch_bhavcopy` uses it.
+- `backfill_bhavcopy()`, run before `backfill_labels()` each deep run in its
+  own `try`: drops weekend-dated rows, normalises the series, and fetches
+  every missing weekday in `BHAVCOPY_BACKFILL_DAYS` (default 45). A file
+  holding a different session means a holiday and is skipped.
+- Labels: bhavcopy close first, Yahoo only where it has no row.
+- `run_full_collection` no longer writes `raw_ohlcv`.
+- Tested on a copy of the local lake with a planted Sunday phantom: the
+  phantom was dropped from both tables, 18 sessions were added in 5 s, the
+  holidays 2 Oct and 20 Oct were skipped, and a second call added 0. 15 of
+  53,928 label prices changed in the last 30 days; labels and factor IC run.
+  `_verify_security.py` 62/62.
+
+#### <a id="dn-34"></a>DN-34 — `raw_ohlcv` stays Yahoo; labels take the bhavcopy first
+A label is a return from the scored price (NSE's actual live price) to a
+later close, so the later close must also be an actual price. That is the
+bhavcopy. Yahoo's adjusted series stays where it fits, as indicator input.
+**Rejected:** writing NSE live quotes into `raw_ohlcv` (unfinished bars),
+and switching the histories to `auto_adjust=False` (splits would then break
+every indicator window). Gap-filling 45 days costs ~1 small archive
+download per missing session on the first run, then about none; holidays in
+the window are re-fetched each run (2 files today).
+
+#### <a id="dn-35"></a>DN-35 — Date bhavcopy rows by `DATE1`, never the URL
+Same principle as DN-25 and DN-29: date data by the source's own clock.
+The URL is only a request; NSE answers it with whatever session it holds.
+
+### Open
+- **Labels already filled stay as they are**: `backfill_labels` never
+  overwrites, so labels computed from `MAX(close)` or across a phantom
+  Sunday keep those values. Decided to clear the lab's last 45 days, but
+  there was nothing to clear: the lab's `score_history` starts 26 Oct and
+  has **0 labels filled** (2,348 rows), so all of them get the new rule.
+  The live VM's older labels are untouched; revisit at cutover.
+- Lab pinned to `afbdf2f` (`f11f2a7`), so the 09:15 run tests defects #2 and #3
+  together.
+
+### Verified on the lab — manual run 7 (00:58–01:07 IST)
+Started with `kubectl create job --from=cronjob/stockradar-analysis-0915 manual-check-1`.
+Universe 1,823, Tier 2 400/400 in 134 s, 8m14s total.
+- **#2:** `Symbol meta: 395/400 (0 cached, 395 fetched from NSE, 5 unavailable)`,
+  ~40 s. Results: name == symbol **0/400** (run 6: 400), industry
+  "Unknown" **5/400** (run 6: 400). E.g. OFSS → "Oracle Financial Services
+  Software Limited" / "IT - Software". `symbol_meta` holds 395 rows.
+- **#3:** `Bhavcopy backfill: 28 missing sessions added` in 4 s, 15 Sep–29 Oct,
+  2 Oct and 20 Oct skipped as holidays. No weekend rows, series all `EQ`
+  (83,076 rows). Labels still 0/2,748: the oldest score is 26 Oct and a
+  5-day label needs 5 sessions, so the first fill is expected from ~2 Nov.
+
+### Found in run 7 — the sector factor is a constant
+**Every stock got the same sector factor** in both runs: 55.0 for all 400 in
+run 6, 65.0 for all 400 in run 7. No crude/rupee reason appeared anywhere.
+So DN-33's "scores change by design" did **not** happen. The industry is now
+right, but the rules it feeds are dead for two more reasons, both the same
+class of bug as DN-01 (producer and consumer disagree on keys/types):
+- `crude_regime` arrives as `'RISING'`/`'STABLE'`/`'FALLING'` (`regime.py`),
+  and `sector_score` compares it with `1`/`-1`: never true.
+- `usdinr_regime` is never emitted; `regime.py` emits `usdinr_trend`
+  (`'STRENGTHENING'`/`'WEAKENING'`/`'STABLE'`). It reads as 0.
+- `sector_momentum` is the all-sector average (Found above), the same for
+  every stock.
+
+Net effect: the sector factor (10% weight) currently ranks no stock above
+another. Not fixed. Fixing it changes every score, and "RISING crude" vs the
+rule's "crude > 90" are different conditions, so the mapping is a decision.
+- A split or bonus between scoring and the label date still gives a wrong
+  label from either source; it needs a corporate-actions adjustment.
+- Lab runs `25d4c3b` since 00:39 IST (pin `25b31ff`, clean startup). The
+  09:15 deep run is the first with the fix: compare its names / industries /
+  sector factors with run 6, and check the `Symbol meta:` log line (~400
+  fetched on this first run).
+- Per-stock `sector_momentum` from `sector_index` (see Found).
+
+---
+
+## 2026-10-29
+
+Made the dashboard live during market hours. Before today, scores and prices
+were a snapshot from the 09:15 / 15:30 deep runs, and ~1,240 of the ~2,000
+stocks were priced from the last row of a Yahoo daily history, which can be
+a session old. Four commits on `alt-approach`.
+
+### Shipped
+- **Live NSE prices for the whole universe** (`c76c65f`). NIFTY 500 and
+  NIFTY SMALLCAP 500 added to the index list (353 → 763 stocks with full
+  index quotes). Every other stock is now priced from NSE's
+  `live-analysis-stocksTraded` feed: one call, ~2,900 EQ/BE rows. Its
+  volume arrives in **lakhs** and is converted to shares. Yahoo still
+  supplies the 1y histories, and its quote is the fallback when NSE has no
+  row. Local check with Yahoo stubbed: universe 2,000 = `nse_live` 763 +
+  `nse_traded` 1,237, none priced from Yahoo.
+- **Today's live bar in every indicator, plus a live regime** (`f696d38`).
+  New `core/features/live_bar.py`: `with_live_bar()` replaces or appends the
+  session's row in a daily history from NSE's live quote, so indicator
+  windows keep their meaning and the last bar is "now". It is applied to
+  Tier 1/Tier 2 histories and the NIFTY relative-strength frame. The regime
+  gets NIFTY and India VIX live bars from NSE `allIndices` on top of Yahoo
+  daily history, and sectors come live from NSE; its cache dropped from 1 h
+  to 60 s and it carries NSE's `as_of`. Checked against NSE: NIFTY 1d/5d,
+  VIX and stock closes match exactly.
+- **5-minute intraday live refresh** (`ec6b9d0`). `core/live_refresh.py`
+  re-scores the latest deep run's ~400 stocks on live data: ~30 NSE calls,
+  no per-stock Yahoo calls, **48 s for 400/400** on a real run. Served
+  through `POST /internal/refresh` (same bearer token as `/internal/run`),
+  and `/api/latest` returns it with `live.as_of`. It is skipped while a deep
+  run is active, and only one refresh runs at a time. Lab CronJob
+  `stockradar-live-refresh` runs `*/5` from 09:00 to 15:55 IST, Mon–Fri.
+  `combine_factor_scores()` and `_price_and_technical_fields()` are now
+  shared by the deep run and the refresh; both were checked identical to the
+  old code on 500 random inputs. Results gain `is_disqualified` and
+  `price_as_of`. The dashboard adds a "Live · NSE <time>" badge, the deep
+  run's own time, per-stock "Price as of", and labels delivery % as
+  previous session. `_verify_security.py` 62/62 (12 new).
+- **CLAUDE.md data-freshness re-audit** (`554aa78`): describes the two
+  speeds, how the live bar is dated, the three NSE live sources and what
+  stays EOD-only. Audit defect #5 (NSE timestamps discarded) marked fixed.
+
+### <a id="dn-29"></a>DN-29 — Date the live bar by NSE's timestamp; keep it out of `raw_ohlcv`
+The bar is dated by NSE's own `lastUpdateTime` / response timestamp, not the
+server clock. A wall-clock date would append a phantom bar after the close
+or on a holiday, adding a session that never traded to every indicator
+window. Spliced frames carry `attrs["live_bar"]`, and `_store_ohlcv` drops
+that row because it is an unfinished session: storing it would feed a
+partial close into the forward-return labels behind `/api/factor-ic`.
+
+### <a id="dn-30"></a>DN-30 — Refresh re-scores only the price-driven factors
+The refresh recomputes price, every technical indicator, the technical
+factor, the regime multiplier, final score/signal and stop-loss/target. It
+keeps the fundamental, institutional, sentiment, sector and risk factors
+from the deep run. Those inputs don't change intraday (fundamentals are
+quarterly, FII/DII and delivery are EOD), and re-fetching them would mean
+per-stock Yahoo / Screener / news calls every 5 minutes — the thing that
+makes a deep run take 8–27 minutes. Sharing `combine_factor_scores()`
+between both paths keeps them from drifting apart, so a refreshed score is
+comparable to a deep-run score.
+
+### <a id="dn-31"></a>DN-31 — Separate `live_snapshot`, never `runs`; 404 while untokened
+The refresh overwrites a single-row `live_snapshot` table and never writes
+`runs` or `raw_ohlcv`. That keeps run history one row per deep run (84 a
+day would swamp `/api/history` and the score-history labels). The route
+reuses `INTERNAL_TRIGGER_TOKEN` and 404s while it is unset, so the live VM,
+which doesn't set it, is unaffected until the k8s cutover. Only the lab
+runs the refresh.
+
+### Verified on the lab (checked 2026-10-30)
+Lab runs `ec6b9d0` (pin committed in `499b805`). First full market day of
+the refresh CronJob: **82 of 84** slots from 09:00 to 15:55 refreshed, typically
+in 31–36 s, with 397–400/400 stocks re-scored (348/400 at 09:15, right after
+the open). The two missing slots, 09:20 and 15:35, fell inside deep runs and
+were skipped by design. The endpoint returns `skipped` without logging, so
+those slots show up only as gaps. `live_snapshot` holds `run_id` 6 (the 15:30
+deep run), `as_of` 15:55:02, NEUTRAL / VIX 15.2 / NIFTY +1.05%.
+
+### Found
+- **The refresh and the deep run race at 09:15 and 15:30.** Both CronJobs
+  fire in the same second. The refresh was accepted ~0.1 s before the run
+  started, so the "deep run active" guard passed and both ran together
+  against NSE: the 15:30 refresh took **234 s** instead of ~32 s. The result
+  is still correct, because the snapshot is tagged with the run it refreshed
+  and `/api/latest` ignores a snapshot of an older run. The cost is
+  duplicated NSE load at the two busiest moments. **Fixed 2026-10-30:** the
+  refresh schedule moved to `2-57/5` (09:02 … 15:57), so it always arrives
+  after a deep run has started and gets `skipped`. Chosen over a code change
+  ("deep run cancels a running refresh") as the smallest fix. Remaining
+  edge: a deep-run Job that starts more than 2 min late
+  (`startingDeadlineSeconds: 600`) could still coincide with a refresh.
+
+### Open
+- New refresh schedule applied to the lab 2026-10-30 (only
+  `stockradar-live-refresh` changed). Confirm on the next market day that
+  no `internal_refresh.accepted` appears at 09:17 or 15:32 (a skip is not
+  logged, only a gap) and the first refresh after each deep run is of the
+  new run.
+- Audit defects #2 (`company_name == symbol`, `industry == "Unknown"`) and
+  #3 (`raw_ohlcv` 100% Yahoo) are still open.
+- Carried over: region move + billing upgrade before 2027-01-23; k8s plan
+  next step is a shared run lock; lab VM `stockradar-k8s` still running.
+
+---
+
+## 2026-10-28
+
+Measured the live `e2-micro` with the DN-24 fix across all four scheduled
+runs since the 01:58 IST deploy on 27 Oct, closing the decision deferred
+yesterday. Read-only: `docker logs` on the VM, nothing changed there.
+
+### Measured
+Stage boundaries from the backend log markers (`Fetching Yahoo quotes for N
+supplementary symbols` → `Yahoo bulk history` → `Tier-1 histories` → `Tier 1:
+screened` → `Tier 2 finished` → `Analysis job done`).
+
+| Stage | 27 Oct 09:15 | 27 Oct 15:30 | 28 Oct 09:15 | 28 Oct 15:30 | Lab 27 Oct |
+|---|---|---|---|---|---|
+| Yahoo 1y histories, supplement | 7m56s | 7m18s | 10m12s | 9m11s | 3m25s |
+| Yahoo 1y histories, NSE-live symbols | 1m45s | 4m18s | 2m36s | 2m25s | 0m47s |
+| Tier 1 scoring (CPU-bound) | 5m13s | 4m58s | 5m27s | 4m44s | 0m33s |
+| Tier 2, top 400 | 5m55s | 7m42s | 7m22s | 7m09s | 2m16s |
+| **Total** | **22m47s** | **26m42s** | **28m30s** | **26m43s** | **7m40s** |
+| Universe | 1,807 | 1,809 | 1,803 | 1,793 | 1,806 |
+
+All four fired on time, Tier 2 got 400/400 every time, and the universe is
+back at ~1,800 (vs 357 with the NaN-Close bug). Down from 38m55s on the old
+code. Tier 1 is ~9× slower than the lab, the network-bound stages 2–3×,
+matching the burst-credit explanation from yesterday.
+
+### Found
+- **FII/DII accumulating as designed (DN-25):** the window went from
+  `1 of 3` on 27 Oct to `2 of 3` on 28 Oct.
+- VM at rest: 451 Mi RAM used of 953, **421 Mi in swap**. Tight but stable.
+- Log noise: a pandas warning at `quotes.sort_index(inplace=True)` repeats
+  many times per run, and yfinance logs a `TzCache` folder warning
+  (`File exists`). Both harmless; they bury the stage markers. Not fixed.
+
+### <a id="dn-28"></a>DN-28 — Keep the live VM on `e2-micro`
+~27 min (22–29 min range) is well inside the gap between two runs a day, and
+nothing reads results mid-run. `e2-small` would roughly halve Tier 1 for
+~₹1,250/mo; `e2-medium` gets 7m40s for ~₹2,400/mo. Neither buys anything the
+user needs, while the micro can be free after the planned move to a US region
+before the trial ends (~2027-01-23). Revisit if `DEEP_ANALYSIS_COUNT` or the
+universe grows, or if the analysis moves to the k8s cluster.
+
+### Shipped
+- **"Email sent" now reflects the real outcome** (the 2026-10-27 finding).
+  `send_gmail` returns `True` only when Gmail accepts the message, logs
+  failures through `logging` instead of `print` (which the container
+  buffered), and skips the attempt with a warning when the credentials are
+  missing — the lab pod's case. `analysis_job` stores that result, so the
+  `runs.email_sent` column was also wrong before: it was `True` for every run
+  that tried to email. Tested with mocked SMTP: no credentials, auth failure
+  and network error give `False`; success gives `True`.
+- **yfinance log noise silenced** (`core/pipeline.py`), both from yfinance
+  1.7.0, not our code:
+  - `sort_index(inplace=True)` deprecation (pandas 3.1, `yfinance/utils.py`):
+    **8,086** copies in the live container's log since 27 Oct. Ignored by a
+    filter scoped to `module="yfinance"` on that message only — the same
+    deprecation raised from our code still shows (tested both ways).
+  - `TzCache ... File exists` was **not just noise**: yfinance creates its
+    cache folder with a non-idempotent `makedirs`, parallel download threads
+    race on it on the first run after a container start, and the loser
+    **disables the tz cache for the rest of the process** — extra Yahoo
+    lookups every run until restart. Fixed by creating the folder and calling
+    `yf.set_tz_cache_location` at import, before any thread. Tested with a
+    fresh folder and 16 concurrent threads: all got the real cache.
+- **`SCHEDULER_ENABLED`** (`backend/api.py`, default `true`, so the live VM
+  is unchanged). `false` skips the 09:15/15:30 jobs; the scheduler still
+  starts so `/api/status` keeps its shape and manual runs still work. The lab
+  now sets it instead of DN-27's `add_job` monkeypatch, and runs the image's
+  own CMD. Startup log: `Scheduler started with no jobs — SCHEDULER_ENABLED=false`.
+- **CI builds `alt-approach` too, SHA tag only.** Correction to DN-27: CI
+  already tagged `:<sha>` on every `master` build (24 tags in ghcr); the real
+  gap was that branch commits never got an image. Now `master` → `:latest` +
+  `:<sha>`, `alt-approach` → `:<sha>` only. Docs, `*.md` and `deploy/k8s/`
+  changes no longer trigger a build. First branch build `672b285`, run
+  `40725373944`; `:latest` verified unmoved (backend still `26785ec5`, what
+  the live VM runs).
+- **Lab pinned to `672b285`** via kustomize `images:`, `IfNotPresent`
+  instead of `Always`. So the lab now has today's email and yfinance fixes.
+  The 894 MB backend image took **5 min** to pull on the lab VM — the
+  rollout's default timeouts are too short for a fresh SHA; allow ~6 min.
+
+- **Kubernetes plan written down** — [`docs/k8s/PLAN.md`](k8s/PLAN.md)
+  (`ee7e00e`). The cluster is a **learning lab** for now; production is
+  revisited before 2027-01-23.
+- **Plan step 1 done: CronJobs start the lab's scheduled runs** (`7f424e6`,
+  lab pinned in `a8d44ce`). New `POST /internal/run`, bearer token
+  `INTERNAL_TRIGGER_TOKEN`, outside `/api/` so nginx never forwards it, and
+  **404 while the token is unset — the live VM's case**. Two CronJobs
+  (09:15, 15:30 IST) POST to it with `email=false`; the token is in its own
+  Secret `stockradar-internal`. `_verify_security.py` 50/50 (10 new).
+  On the lab: public URL → nginx 405, in-cluster without token → 401, a Job
+  from the 09:15 CronJob → accepted, run 3 saved with `email_sent=0` in 8m15s (universe 1,806, Tier 2 400/400). The lab's run 2 from 27 Oct reads `email_sent=1` with no Gmail credentials — the bug fixed in `da1f469`, caught in the data. Design and the reasons
+  behind each choice are in the plan.
+
+### Found
+- Git Bash `curl` on this laptop returns `000` (exit 23/43) whenever `-o` or
+  `-w` is used, although the request succeeds. Probe with `curl -sI` instead.
+
+### Open
+- Region move + billing upgrade before 2027-01-23.
+- Kubernetes plan now written down: [`docs/k8s/PLAN.md`](k8s/PLAN.md). The
+  cluster is a **learning lab** for now (production revisited before
+  2027-01-23). Step 1 (CronJob) done; next: a shared run lock, then lab
+  hardening.
+- Lab VM `stockradar-k8s` left **running** (~₹80/day).
+
+---
+
+## 2026-10-27
+
+Started the Kubernetes track on a new VM, ran the app there, and the first lab
+run exposed a bug in yesterday's DN-24 fix that would have shrunk the live
+09:15 run to ~350 stocks. Fixed and deployed before the run. Work was done
+between ~00:30 and ~02:05 IST.
+
+### Shipped
+| Commit | What |
+|---|---|
+| — | **New VM `stockradar-k8s`** (`e2-medium`, 2 vCPU / 4 GB, 40 GB `pd-balanced`, Ubuntu 24.04, `asia-south1-c`), on trial credit. Tailscale `100.78.101.61` / `stockradar-k8s.tail7679a0.ts.net`; k3s `v1.36.5+k3s1` (single node, Traefik + local-path) |
+| `7731acd` | `deploy/k8s/lab/` — Kustomize manifests: backend (1 replica, `Recreate`, 5 Gi local-path PVC), frontend (2 replicas), Traefik ingress, namespace `stockradar` |
+| `cff2b5f` | Lenient backend probes (liveness 10 × 30 s) so a CPU-bound run isn't restarted mid-way |
+| `8d5ede0` | **Fix:** quote supplementary symbols from the last row that has a Close (see Found) |
+| `8916899` | Merged to `master`; CI run `40394708363` green; **live VM backend updated ~01:58 IST** (image `26785ec5`) — fix confirmed in the container, 09:15/15:30 jobs armed, public health OK, `/auth/me` 401. Frontend not restarted |
+
+Lab access: `https://stockradar-k8s.tail7679a0.ts.net` (tailnet only, via
+`tailscale serve` → Traefik :80). Laptop `kubectl` v1.37.1 (winget) with
+`~/.kube/config` context `stockradar-k8s`; Docker Desktop's v1.34 is shadowed
+by `~/bin/kubectl` (Git Bash) and an alias in the PowerShell profile. Google
+login: added the lab redirect URI to the OAuth client, which lives in GCP
+project **`sigma-sector-481906-p8`**, not `stock-radar-512711` (a client ID
+starts with its owning project's number).
+
+### Found
+- **DN-24 bug: the Yahoo supplement collapsed to 4 symbols.** Multi-ticker
+  `yf.download` now ends each frame with a row that has Volume but a **NaN
+  Close** (here: 26 Oct, fetched at 01:30 IST). `_quote_from_history` read that
+  row and returned `None`, so 1,450 downloaded histories gave 4 quotes and the
+  universe was 357 instead of 2,000. DN-24's 100-symbol check passed because
+  it ran in daytime, when the last row was complete. Fix drops NaN-Close rows
+  first: 10-symbol live check 0/10 → 10/10. Side effect: when the newest row
+  is blank, the quote is one session old for supplement symbols.
+- **The live VM never ran with the bug.** It was deployed 22:03 on 26 Oct and
+  fixed ~01:58 on 27 Oct, with no scheduled run in between.
+- **"Email sent" is logged unconditionally.** `send_gmail` swallows SMTP
+  errors and reports via `print` (buffered in the container), so the log
+  claimed an email for the lab run although the pod has no Gmail credentials.
+  Checked inside the pod: no `GMAIL_*` vars, no `/app/.env`. Not fixed.
+- Lab run (01:30–01:37 IST, 357-symbol universe): 7m17s, peak 345 Mi, no
+  restarts. **Not comparable** with the VM's 39 min because of the bug above.
+- **Full lab run with the fix (02:07–02:15 IST) confirms it end to end** on
+  the image the live VM now runs: Yahoo quotes 1,453/1,647, universe 1,806,
+  Tier 1 1,797, Tier 2 400/400, `FII/DII window has 1 of 3`. **7m40s**, peak
+  325 Mi, no restarts. 1,806 rather than 2,000 is DN-24's < 60-row skip, not a
+  loss: Tier 2 still gets its full 400. One `database is locked` for
+  `SHRADDHA.NS` came from yfinance's own sqlite cache; the run carried on.
+- NSE (live quotes, bhavcopy, FII/DII) answers from the GCP VM's address —
+  it wasn't certain a cloud IP would be allowed.
+- k3s's API (6443) listens on all interfaces. The GCP default firewall blocks
+  it publicly (checked: timeout on the external IP; `401` over Tailscale), but
+  `default-allow-internal` lets other VMs in the VPC reach it. Accepted for a lab.
+- Traefik's Helm install fails twice on first boot, then succeeds — normal.
+
+### `e2-micro` (live) vs `e2-medium` (lab)
+Not like-for-like yet: the live number is the old code (duplicate download),
+at market open, from an IP Yahoo already sees twice a day; the lab ran at
+2 AM from a fresh IP. Today's 09:15 run gives the fair micro number.
+
+| | `e2-micro` | `e2-medium` |
+|---|---|---|
+| Sustained CPU | 0.25 vCPU (bursts to 2, briefly) | 1 vCPU (bursts to 2) |
+| Memory | 1 GB + 2 GB swap | 4 GB |
+| ~Cost, Mumbai | ~$7–8/mo (~₹650) | ~$27–30/mo (~₹2,400) |
+| Free after the trial | yes, in a US region | no |
+
+| Stage | Live 26 Oct (old code) | Lab 27 Oct (fixed) | Speed-up |
+|---|---|---|---|
+| Yahoo 5d quotes (duplicate, now removed) | 10m08s | — | removed by DN-24 |
+| Yahoo 1y histories | 13m48s | 3m25s + 0m47s | ~3× |
+| Tier 1 scoring (CPU-bound) | 4m34s | 0m33s | **~8×** |
+| Tier 2, top 400 | 7m58s | 2m16s | ~3.5× |
+| **Total** | **38m55s** | **7m40s** | ~5× |
+
+The 40-minute run outlasts the micro's burst credits, after which it is held to
+0.25 vCPU. That's why CPU-bound Tier 1 shows the largest gap, while
+the network-bound stages gain less. Expected micro time with DN-24: **~25–30
+min** (estimate). Peak memory 325 Mi, so 4 GB is far more than needed.
+Options if speed matters: `e2-small` (0.5 vCPU, 2 GB, ~₹1,250/mo) as a middle
+step, or run the analysis on the k8s cluster. Decision deferred until the
+09:15 number is in. Keep the micro if 25–30 min is acceptable, since it can be
+free after the region move.
+
+### <a id="dn-26"></a>DN-26 — Kubernetes on a separate k3s lab VM
+The user's rule: **don't disturb the live deployment, its scheduler or its
+analysis** until the Kubernetes setup is complete. So the cluster gets its own
+VM, nothing project-wide changes (no firewall, network or IAM edits), and it is
+reachable only over the tailnet (`tailscale serve`, never Funnel).
+
+k3s on one `e2-medium` rather than GKE Autopilot: the same manifests, no
+control-plane or load-balancer charge, and 4 GB is enough room for a run
+without swap. About ₹2,300/month of trial credit; stopping the VM leaves only
+the disk charge. Scaling the backend still waits on Phase 0 of the plan: move
+the scheduler out to a CronJob and the shared tables to Postgres. DuckDB's
+single writer and the in-process APScheduler both forbid a second replica.
+
+### <a id="dn-27"></a>DN-27 — Lab backend: scheduler stripped, no Gmail secret
+`api.py` has no switch for the scheduler. The lab overrides the container
+command to replace `BaseScheduler.add_job` with a no-op before importing the
+app, so it starts with `jobs: []` (checked in the log after every restart).
+This avoids a code change and, more importantly, a custom image: CI tags only
+`:latest`, the tag the live VM pulls. The secret has OIDC + session + the
+allow-list only, so even a manual lab run can't email. Lab-only; the real fix
+is a `SCHEDULER_ENABLED` flag or the CronJob split.
+
+### Open
+- **Check 09:15 on the live VM** — the first run with all three fixes:
+  `Yahoo quotes from history` should be ~1,400+/1,647, universe ~2,000; run
+  time vs the ~29 min estimate; `FII/DII window has N of 3`.
+- Compare the 09:15 micro time with the lab's 7m40s, then decide on the
+  machine size (keep micro / `e2-small` / analysis on k8s).
+- **Tailscale key expiry** for `stockradar-k8s` (expires 2027-04-24) — disable
+  in the admin console. The user's action.
+- `alt-approach` notes commit for this entry needs pushing; `master` lags by it.
+- Phase 0 of the Kubernetes plan (scheduler → CronJob, shared tables →
+  Postgres, run lock) when the user wants to continue.
+- Make "Email sent" reflect the real outcome (have `send_gmail` return a bool).
 
 ---
 
@@ -143,7 +1306,7 @@ live data). The window fills over the first 3 trading days after deploy.
   US free region in the same step (keep the `stockradar` tailnet name so the
   URL survives). Doing it earlier gains nothing while credit pays.
 - **Account verification by 22 Feb 2027** — the user's action, in the console.
-- The 8 never-written lake tables: delete from the schema or wire them up.
+- ~~The 8 never-written lake tables~~ — 7 removed from the schema 2026-11-06; `raw_options_summary` kept (manual CLI writes it).
 
 ---
 

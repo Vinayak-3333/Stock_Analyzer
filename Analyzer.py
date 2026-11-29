@@ -15,6 +15,7 @@ Credentials come from the environment / project-root `.env`; never hardcode them
 Gmail App Password: myaccount.google.com -> Security -> App Passwords.
 """
 
+import logging
 import os
 import smtplib
 from datetime import datetime
@@ -28,13 +29,12 @@ try:
 except Exception:
     pass
 
-GMAIL_SENDER        = os.environ.get("GMAIL_SENDER", "")
+log = logging.getLogger(__name__)
+
+GMAIL_SENDER       = os.environ.get("GMAIL_SENDER", "")
 GMAIL_APP_PASSWORD  = os.environ.get("GMAIL_APP_PASSWORD", "")   # 16-char Gmail App Password
 RECIPIENT_EMAIL     = os.environ.get("RECIPIENT_EMAIL", GMAIL_SENDER)
 EMAIL_SUBJECT_PREFIX = "[StockRadar IN]"
-
-# Only stocks scoring at least this are listed in the BUY/WATCH sections.
-MIN_SCORE = 60
 
 # Max stocks per email (ranked by score).
 MAX_STOCKS_PER_EMAIL = 12
@@ -42,14 +42,30 @@ MAX_STOCKS_PER_EMAIL = 12
 # If True, only include stocks with confirmed promoter buying.
 REQUIRE_PROMOTER_BUY = False
 
+# Shown above the BUY list. Every number here is dated and measured (lab,
+# v2 labels, 2026-11-29 daily notes) — update the date and figures, or drop
+# the block, only when /api/factor-ic shows a different track record.
+SIGNAL_CAVEAT = [
+    "⚠️  READ FIRST — SIGNAL QUALITY IS UNPROVEN",
+    "  As of 29 Nov 2026 these BUY/SELL signals have no demonstrated edge. Over ~3.5 weeks of tracked runs",
+    "  (Oct–Nov 2026, a single market phase), BUY stocks fell 1.3% on average over the next 5 trading days and",
+    "  rose in only 38% of cases; against other stocks scored the same day they were roughly level (-0.2%).",
+    "  The sample is small, so this can change either way. Treat the list as a research screen, not a",
+    "  recommendation: check the business, its latest results, liquidity and your own risk limits before any trade.",
+]
+
 # ─────────────────────────────────────────────
 # EMAIL BUILDER
 # ─────────────────────────────────────────────
 
 def build_email_body(results, analysis_time):
-    buys   = [r for r in results if r["signal"] == "BUY"   and r["score"] >= MIN_SCORE]
+    # Sections go by signal alone. A MIN_SCORE = 60 filter used to sit here; it
+    # could never bite while the score carried the regime multiplier (BUY/WATCH
+    # implied >= 60), and once the score went regime-neutral (DN-39) it would
+    # have silently dropped bull-regime WATCHes scoring 54.5-60.
+    buys   = [r for r in results if r["signal"] == "BUY"]
     sells  = [r for r in results if r["signal"] == "SELL"]
-    watch  = [r for r in results if r["signal"] == "WATCH" and r["score"] >= MIN_SCORE]
+    watch  = [r for r in results if r["signal"] == "WATCH"]
     holds  = [r for r in results if r["signal"] == "HOLD"]
 
     if REQUIRE_PROMOTER_BUY:
@@ -99,6 +115,8 @@ def build_email_body(results, analysis_time):
     lines.append(f"  StockRadar IN — Real-Time Dynamic Analysis")
     lines.append(f"  {analysis_time}  |  {len(results)} stocks analyzed  |  {len(buys)} BUY | {len(sells)} SELL | {len(watch)} WATCH")
     lines.append("=" * 120)
+    lines.append("")
+    lines.extend(SIGNAL_CAVEAT)
     lines.append("")
 
     if buys:
@@ -191,21 +209,51 @@ def build_email_body(results, analysis_time):
     return "\n".join(lines)
 
 
-def build_subject(results):
-    buys  = sum(1 for r in results if r["signal"] == "BUY"  and r["score"] >= MIN_SCORE)
+_REGIME_BY_MULTIPLIER = {1.10: "BULLISH", 1.00: "NEUTRAL", 0.85: "BEARISH"}
+
+
+def run_regime_label(results, market=None):
+    """The regime the run's signals were scored under.
+
+    Taken from the results' regime_multiplier — what actually set the signal
+    thresholds (DN-39). `market` is fetched after the run and the regime is
+    cached for an hour, so it can disagree; it is only the fallback.
+    """
+    for r in results:
+        m = r.get("regime_multiplier")
+        if isinstance(m, (int, float)):
+            label = _REGIME_BY_MULTIPLIER.get(round(float(m), 2))
+            if label:
+                return label
+    trend = (market or {}).get("market_trend")
+    return str(trend).upper() if trend else "UNKNOWN"
+
+
+def build_subject(results, market=None):
+    # The regime label replaced a 📈/📉 that only compared BUY vs SELL counts,
+    # which readers took for the market's direction.
+    buys  = sum(1 for r in results if r["signal"] == "BUY")
     sells = sum(1 for r in results if r["signal"] == "SELL")
     date_str = datetime.now().strftime("%a %d %b %Y")
     time_str = datetime.now().strftime("%H:%M")
-    market_trend = "📈" if buys > sells else "📉"
-    return f"{EMAIL_SUBJECT_PREFIX} {time_str} {market_trend} {buys} Buy | {sells} Sell — {date_str}"
+    regime = run_regime_label(results, market)
+    return f"{EMAIL_SUBJECT_PREFIX} {time_str} · Regime {regime} · {buys} Buy | {sells} Sell — {date_str}"
 
 
 # ─────────────────────────────────────────────
 # GMAIL SENDER
 # ─────────────────────────────────────────────
 
-def send_gmail(subject, body):
-    """Sends a plain-text email via Gmail SMTP with App Password."""
+def send_gmail(subject, body) -> bool:
+    """Sends a plain-text email via Gmail SMTP with App Password.
+
+    Returns True only if Gmail accepted the message. Failures are logged, not
+    raised, so a mail problem never fails the analysis run that triggered it.
+    """
+    if not GMAIL_SENDER or not GMAIL_APP_PASSWORD:
+        log.warning("Email not sent — GMAIL_SENDER / GMAIL_APP_PASSWORD not set")
+        return False
+
     msg = MIMEMultipart("alternative")
     msg["Subject"] = subject
     msg["From"]    = GMAIL_SENDER
@@ -216,8 +264,11 @@ def send_gmail(subject, body):
         with smtplib.SMTP_SSL("smtp.gmail.com", 465) as server:
             server.login(GMAIL_SENDER, GMAIL_APP_PASSWORD.replace(" ", ""))
             server.sendmail(GMAIL_SENDER, RECIPIENT_EMAIL, msg.as_string())
-        print(f"[Email] Sent to {RECIPIENT_EMAIL} ✓")
     except smtplib.SMTPAuthenticationError:
-        print("[Email] Auth failed — check Gmail App Password.")
+        log.error("Email not sent — Gmail auth failed, check the App Password")
+        return False
     except Exception as e:
-        print(f"[Email] Failed: {e}")
+        log.error("Email not sent — %s: %s", type(e).__name__, e)
+        return False
+    log.info("Email sent to %s", RECIPIENT_EMAIL)
+    return True

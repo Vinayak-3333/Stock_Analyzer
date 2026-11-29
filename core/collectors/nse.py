@@ -17,6 +17,7 @@ Kafka topics published:
   - nse.options      — option chain summary
 """
 
+import os
 import requests
 import threading
 import time
@@ -43,9 +44,15 @@ _UA         = (
     "Chrome/124.0.0.0 Safari/537.36"
 )
 
-# ── Broad + Sector indices for dynamic stock universe (~300-500 unique) ────────
+# ── Broad + Sector indices for dynamic stock universe (~760 unique) ────────────
+# Index quotes are the richest NSE gives (company, industry, 52w range). Every
+# other traded stock still gets a live price from fetch_traded_quotes().
 NSE_INDEX_MAP = {
-    # Broad market (core coverage — ~300 unique stocks)
+    # Broad market. NIFTY 500 + SMALLCAP 500 took coverage from 353 to 763
+    # (2026-10-29). NSE answers this endpoint for only some indices: TOTAL
+    # MARKET, MICROCAP 250 and most strategy indices return no rows.
+    "NIFTY 500":           "NIFTY 500",
+    "NIFTY SMALLCAP 500":  "NIFTY SMALLCAP 500",
     "NIFTY 50":            "NIFTY 50",
     "NIFTY NEXT 50":       "NIFTY NEXT 50",
     "NIFTY MIDCAP 50":     "NIFTY MIDCAP 50",
@@ -225,7 +232,12 @@ def fetch_index_quotes(session: requests.Session, index_name: str) -> list[dict]
     data = _nse_get(session, "equity-stock-indices", {"index": index_name})
     if not data:
         return []
-    return data.get("data", [])
+    rows = data.get("data", [])
+    # Rows carry their own lastUpdateTime; the response timestamp covers any
+    # that don't. Either way it's NSE's clock, not ours.
+    for r in rows:
+        r.setdefault("lastUpdateTime", data.get("timestamp"))
+    return rows
 
 
 def collect_all_quotes(session: requests.Session = None) -> dict:
@@ -259,10 +271,13 @@ def collect_all_quotes(session: requests.Session = None) -> dict:
                 "nearWKH":     s.get("nearWKH"),
                 "nearWKL":     s.get("nearWKL"),
                 "perChange365d": s.get("perChange365d"),
-                "companyName": (s.get("meta") or {}).get("companyName", sym),
+                # NSE no longer sends `meta` here; get_symbol_meta() fills
+                # these for Tier 2. Empty, not the symbol, so fallbacks work.
+                "companyName": (s.get("meta") or {}).get("companyName", ""),
                 "industry":    (s.get("meta") or {}).get("industry", ""),
                 "isin":        (s.get("meta") or {}).get("isin", ""),
                 "index":       index_name,
+                "as_of":       s.get("lastUpdateTime"),
                 "fetched_at":  datetime.now().isoformat(),
             }
             all_quotes[sym] = quote
@@ -270,6 +285,87 @@ def collect_all_quotes(session: requests.Session = None) -> dict:
 
     log.info("Collected %d live quotes", len(all_quotes))
     return all_quotes
+
+
+# Trade-to-trade (BE) stocks are real companies too; the other series in this
+# feed are bonds, govt securities, REIT/InvIT units and SME boards.
+_TRADED_SERIES = ("EQ", "BE")
+
+
+def _nse_number(value) -> Optional[float]:
+    """
+    A number from an NSE JSON field, or None. NSE sends some fields as
+    strings ("1,234.50", "-" for none) — `stocksTraded` switched its volume
+    to a string by 2026-11-06, and `"1.2" * 100_000` is string repetition,
+    so the whole run died in round(). Never trust the JSON type.
+    """
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    try:
+        return float(str(value).replace(",", "").strip())
+    except ValueError:
+        return None
+
+
+def fetch_traded_quotes(session: requests.Session = None) -> dict:
+    """
+    Live price for every stock traded today, in one call — NSE's "Stocks
+    Traded" feed (~2,700 EQ + ~200 BE). Thinner than index quotes: no
+    open/high/low, 52w range, company name or industry. Volume arrives in
+    lakhs and is converted to shares to match the index feed.
+
+    Returns {symbol: {lastPrice, previousClose, pChange, totalTradedVolume,
+    index, as_of, fetched_at}}; {} if the call fails.
+    """
+    if session is None:
+        session = _make_session()
+    data = _nse_get(session, "live-analysis-stocksTraded")
+    total = (data or {}).get("total") or {}
+    rows = total.get("data") or []
+    as_of = total.get("timestamp") or (data or {}).get("timestamp")
+
+    quotes = {}
+    for r in rows:
+        sym, series = r.get("symbol"), r.get("series")
+        last_price = _nse_number(r.get("lastPrice"))
+        if not sym or series not in _TRADED_SERIES or not last_price:
+            continue
+        # A symbol listed in both series keeps its EQ row.
+        if sym in quotes and series != "EQ":
+            continue
+        volume_lakhs = _nse_number(r.get("totalTradedVolume"))
+        quotes[sym] = {
+            "lastPrice":         last_price,
+            "previousClose":     _nse_number(r.get("previousClose")),
+            "pChange":           _nse_number(r.get("pchange")),
+            "totalTradedVolume": round(volume_lakhs * 100_000) if volume_lakhs is not None else None,
+            "index":             "NSE_TRADED",
+            "as_of":             as_of,
+            "fetched_at":        datetime.now().isoformat(),
+        }
+    log.info("Collected %d traded-stock quotes (as of %s)", len(quotes), as_of)
+    return quotes
+
+
+def fetch_live_indices(session: requests.Session = None) -> dict:
+    """
+    Every NSE index, live, in one call (`allIndices`): last, open/high/low,
+    percentChange, previousClose, the values 1 week / 1 month / 1 year ago,
+    and advances/declines. Rows are returned as NSE sends them, keyed by
+    index name, each stamped with the response's `as_of`. {} on failure.
+    """
+    if session is None:
+        session = _make_session()
+    data = _nse_get(session, "allIndices") or {}
+    as_of = data.get("timestamp")
+    out = {}
+    for row in data.get("data") or []:
+        name = row.get("index")
+        if name:
+            out[name] = {**row, "as_of": as_of}
+    return out
 
 
 # ── 2. Delivery Data ──────────────────────────────────────────────────────────
@@ -328,6 +424,92 @@ def save_delivery_to_lake(records: list[dict]):
     """)
     conn.commit()
     log.info("Saved %d delivery records to lake", len(records))
+
+
+# ── 2b. Company name + industry classification ────────────────────────────────
+# equity-stock-indices dropped its `meta` object and quote-equity now answers
+# 403 (both verified 2026-10-30), so names and industries come from the quote
+# page's own API. A classification rarely changes: cached in the lake, so after
+# the first run only symbols new to the Tier-2 shortlist cost a call.
+
+SYMBOL_META_TTL_DAYS = int(os.getenv("SYMBOL_META_TTL_DAYS", "30"))
+_META_FIELDS = ("company_name", "macro", "sector", "industry", "basic_industry", "sector_index")
+
+
+def fetch_symbol_meta(session: requests.Session, symbol: str) -> Optional[dict]:
+    """Company name + NSE classification for one symbol, or None."""
+    data = _nse_get(session, "NextApi/apiClient/GetQuoteApi", {
+        "functionName": "getSymbolData", "marketType": "N", "series": "EQ", "symbol": symbol,
+    })
+    rows = (data or {}).get("equityResponse") or []
+    if not rows:
+        return None
+    md = rows[0].get("metaData") or {}
+    si = rows[0].get("secInfo") or {}
+    meta = {
+        "company_name":   (md.get("companyName") or "").strip(),
+        "macro":          (si.get("macro") or "").strip(),
+        "sector":         (si.get("sector") or "").strip(),
+        "industry":       (si.get("industryInfo") or "").strip(),
+        "basic_industry": (si.get("basicIndustry") or "").strip(),
+        # "-" when the stock is in no sectoral index
+        "sector_index":   (si.get("pdSectorInd") or "").strip().strip("-"),
+    }
+    # NSE answers unknown symbols with an all-null row
+    return meta if meta["company_name"] or meta["industry"] else None
+
+
+def get_symbol_meta(symbols: list[str], session: requests.Session = None) -> dict[str, dict]:
+    """
+    {symbol: meta} for *symbols*: fresh lake rows first, NSE for the rest.
+    Symbols NSE has nothing for are left out — callers keep their fallbacks.
+    """
+    from core.lake.manager import get_lake
+
+    out: dict[str, dict] = {}
+    try:
+        conn = get_lake()
+        cached = conn.execute(
+            f"SELECT symbol, {', '.join(_META_FIELDS)} FROM symbol_meta "
+            "WHERE as_of >= current_date - ?",
+            [SYMBOL_META_TTL_DAYS],
+        ).fetchall()
+        wanted = set(symbols)
+        for row in cached:
+            if row[0] in wanted:
+                out[row[0]] = dict(zip(_META_FIELDS, row[1:]))
+    except Exception as exc:
+        log.debug("symbol_meta cache read failed: %s", exc)
+
+    missing = [s for s in symbols if s not in out]
+    fetched: dict[str, dict] = {}
+    if missing:
+        if session is None:
+            session = _make_session()
+        # The engine's "nse" policy caps real concurrency; this only queues.
+        import concurrent.futures
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            for sym, meta in zip(missing, pool.map(lambda s: fetch_symbol_meta(session, s), missing)):
+                if meta:
+                    fetched[sym] = meta
+        out.update(fetched)
+
+    if fetched:
+        try:
+            conn = get_lake()
+            df = pd.DataFrame([{"symbol": s, **m} for s, m in fetched.items()])
+            conn.execute(f"""
+                INSERT OR REPLACE INTO symbol_meta (symbol, {', '.join(_META_FIELDS)}, as_of)
+                SELECT symbol, {', '.join(_META_FIELDS)}, current_date FROM df
+            """)
+            conn.commit()
+        except Exception as exc:
+            log.debug("symbol_meta cache write failed: %s", exc)
+
+    log.info("Symbol meta: %d/%d (%d cached, %d fetched from NSE, %d unavailable)",
+             len(out), len(symbols), len(out) - len(fetched), len(fetched),
+             len(symbols) - len(out))
+    return out
 
 
 # ── 3. FII / DII Flow ─────────────────────────────────────────────────────────
@@ -543,25 +725,94 @@ def fetch_bhavcopy(target_date: date = None) -> Optional[pd.DataFrame]:
 
     # Try last 5 days so Monday/post-holiday runs still find the last trading day's file
     for offset in range(5):
-        d = target_date - timedelta(days=offset)
-        url = (
-            f"https://nsearchives.nseindia.com/products/content/"
-            f"sec_bhavdata_full_{d.strftime('%d%m%Y')}.csv"
-        )
-        try:
-            headers = {"User-Agent": _UA, "Referer": _NSE_BASE + "/"}
-            r = get_engine().get("nse_archives", url, headers=headers, retries=0)
-            if len(r.content) > 1000:
-                df = pd.read_csv(io.StringIO(r.text))
-                df.columns = df.columns.str.strip().str.lower().str.replace(" ", "_")
-                df["date"] = d.isoformat()
-                log.info("Bhavcopy loaded for %s: %d rows", d, len(df))
-                return df
-        except Exception as e:
-            log.debug("Bhavcopy %s failed: %s", d, e)
+        df = _bhavcopy_file(target_date - timedelta(days=offset))
+        if df is not None:
+            return df
 
     log.warning("Bhavcopy not available for recent dates")
     return None
+
+
+def _bhavcopy_file(d: date) -> Optional[pd.DataFrame]:
+    """
+    The sec_bhavdata_full file published under *d*'s URL, or None. Rows are
+    dated by the file's own DATE1 column, not the URL: for some non-trading
+    days NSE serves the previous session's file under that day's name (seen:
+    Sun 25 Oct → 23 Oct data, holiday 2 Oct → 1 Oct), which the URL date
+    turned into a phantom session in raw_bhavcopy / raw_delivery.
+    """
+    url = (
+        f"https://nsearchives.nseindia.com/products/content/"
+        f"sec_bhavdata_full_{d.strftime('%d%m%Y')}.csv"
+    )
+    try:
+        headers = {"User-Agent": _UA, "Referer": _NSE_BASE + "/"}
+        r = get_engine().get("nse_archives", url, headers=headers, retries=0)
+        # Missing files come back as an HTML page, not a 404
+        if len(r.content) <= 1000 or r.text.lstrip().startswith("<"):
+            return None
+        df = pd.read_csv(io.StringIO(r.text))
+        df.columns = df.columns.str.strip().str.lower().str.replace(" ", "_")
+        if "date1" in df.columns:
+            dates = pd.to_datetime(df["date1"].astype(str).str.strip(), format="%d-%b-%Y", errors="coerce")
+            session = dates.mode()
+            if session.empty:
+                return None
+            df["date"] = session.iloc[0].date().isoformat()
+        else:
+            df["date"] = d.isoformat()
+        log.info("Bhavcopy loaded for %s (requested %s): %d rows", df["date"].iloc[0], d, len(df))
+        return df
+    except Exception as e:
+        log.debug("Bhavcopy %s failed: %s", d, e)
+    return None
+
+
+# Forward-return labels need NSE's closes for every session in their window;
+# a run only saves the previous session's file, so days without a run (or a
+# lab that was down) leave gaps that Yahoo's adjusted closes used to fill.
+BHAVCOPY_BACKFILL_DAYS = int(os.getenv("BHAVCOPY_BACKFILL_DAYS", "45"))
+
+
+def backfill_bhavcopy(days: int = BHAVCOPY_BACKFILL_DAYS) -> int:
+    """
+    Fetch the bhavcopy for every weekday in the last *days* calendar days
+    that raw_bhavcopy doesn't have, and drop weekend-dated rows left by the
+    old URL dating. Returns the number of sessions added.
+    """
+    from core.lake.manager import get_lake
+    conn = get_lake()
+    for table in ("raw_bhavcopy", "raw_delivery"):
+        dropped = conn.execute(
+            f"DELETE FROM {table} WHERE dayofweek(date) IN (0, 6) RETURNING date"
+        ).fetchall()
+        if dropped:
+            log.warning("Dropped %d weekend-dated %s rows (phantom sessions)", len(dropped), table)
+    # Rows saved before the series was stripped read ' EQ'
+    conn.execute("UPDATE raw_bhavcopy SET series = trim(series) WHERE series <> trim(series)")
+    conn.commit()
+
+    have = {r[0] for r in conn.execute(
+        "SELECT DISTINCT date FROM raw_bhavcopy WHERE date >= current_date - ?", [days]
+    ).fetchall()}
+    today = date.today()
+    added = 0
+    for offset in range(days, 0, -1):
+        d = today - timedelta(days=offset)
+        if d.weekday() >= 5 or d in have:
+            continue
+        df = _bhavcopy_file(d)
+        # A different session in the file means d was a holiday
+        if df is None or df["date"].iloc[0] != d.isoformat():
+            continue
+        try:
+            save_bhavcopy_to_lake(df)
+            added += 1
+        except Exception as exc:
+            log.debug("Bhavcopy backfill save failed for %s: %s", d, exc)
+    if added:
+        log.info("Bhavcopy backfill: %d missing sessions added", added)
+    return added
 
 
 def save_bhavcopy_to_lake(df: pd.DataFrame):
@@ -601,9 +852,9 @@ def save_bhavcopy_to_lake(df: pd.DataFrame):
         df_mapped[col] = pd.to_numeric(df_mapped[col], errors="coerce")
     df_mapped["symbol"] = df_mapped["symbol"].astype(str).str.strip()
 
-    # Filter EQ series only
+    # Filter EQ series only (values arrive space-padded: ' EQ')
     if df_mapped["series"].notna().any():
-        df_mapped = df_mapped[df_mapped["series"].astype(str).str.strip() == "EQ"]
+        df_mapped = df_mapped[df_mapped["series"].astype(str).str.strip() == "EQ"].assign(series="EQ")
 
     conn.execute("""
         INSERT OR REPLACE INTO raw_bhavcopy
@@ -656,7 +907,6 @@ def run_full_collection(
     Run all NSE data collection in sequence.
     Returns summary dict with counts.
     """
-    from core.lake.manager import get_lake
     from core.lake.schema import init_schema
     init_schema()
 
@@ -666,24 +916,10 @@ def run_full_collection(
     if collect_quotes:
         quotes = collect_all_quotes(session)
         summary["quotes"] = len(quotes)
-        # Save OHLCV snapshot to lake
-        if quotes:
-            rows = []
-            for sym, q in quotes.items():
-                if q.get("lastPrice"):
-                    rows.append({
-                        "symbol": sym, "date": date.today().isoformat(),
-                        "open": q.get("open"), "high": q.get("dayHigh"),
-                        "low": q.get("dayLow"), "close": q.get("lastPrice"),
-                        "volume": q.get("totalTradedVolume"), "source": "nse_live",
-                    })
-            conn = get_lake()
-            df = pd.DataFrame(rows)
-            conn.execute("""
-                INSERT OR REPLACE INTO raw_ohlcv (symbol, date, open, high, low, close, volume, source)
-                SELECT symbol, date::DATE, open, high, low, close, volume, source FROM df
-            """)
-            conn.commit()
+        # No raw_ohlcv write: a live quote dated by the wall clock is an
+        # unfinished (or, after hours, phantom) session, and raw_ohlcv feeds
+        # the forward-return labels. NSE's completed sessions come from the
+        # bhavcopy (raw_bhavcopy).
 
     if collect_fii:
         fii = fetch_fii_dii(session)
