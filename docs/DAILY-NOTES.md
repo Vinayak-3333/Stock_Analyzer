@@ -254,6 +254,20 @@ User's calls, 2026-11-29 night. **On `alt-approach` only, not deployed.**
     (kept rules + RS vs NIFTY ×100 as coded, clamped) to
     `technical_backtest.py`. Caveat: its RS frame expands from the lake's
     first bar (2025-10-27) instead of production's rolling 1y.
+- **Backtest of the exact combination** (`techbt2`, 250 days): current
+  technical +0.006 / +0.008 / +0.007 → **TOTAL_DN43 +0.025 / +0.028 /
+  +0.034** (62–71% days positive, monthly t 2.45 / 1.40 / 2.48, both halves
+  positive); without oversold +0.027 / +0.034 / +0.040 (t 1.89 / 1.82 /
+  1.35); RS vs NIFTY alone (fixed) +0.023 / +0.026 / +0.034. Level mean
+  52.4, 0.3% at 100. Judgment: most of the gain is the RS bug fix (chosen
+  on logic); dropping MACD/ROC/HH-HL was selected on this data → expect
+  shrinkage. Pattern: ~1y momentum works, 5-day momentum reverses.
+  Survivorship may flatter momentum.
+- **User's calls:** BUY 10% / WATCH 25% / SELL 15% (code defaults); same
+  BUY share in all regimes (no `SIGNAL_BUY_PCT_<REGIME>` set); **remove
+  the oversold rules** (RSI / BB / Stochastic no longer score — the
+  tested `TOTAL_DN43_no_oversold`); **deploy: hold** (DN-43 + DN-42 stay
+  on `alt-approach`).
 - `volume_ratio` also uses today's partial bar vs the 20-day mean, so
   09:15 runs read "low volume" everywhere (technical −; same root cause).
 - APLAPOLLO −28.9% in 5d as BUY: real or data artefact — unverified.

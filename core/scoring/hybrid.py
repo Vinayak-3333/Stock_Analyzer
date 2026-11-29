@@ -138,11 +138,11 @@ def technical_score(tech: dict) -> tuple[float, list[str]]:
     hh_hl         = _safe(tech.get("hh_hl_count"), 0)
     atr_pct       = _safe(tech.get("atr_pct"), 2)
 
-    # RSI
-    if rsi < 30:     score += 12; reasons.append(f"+12: RSI={rsi:.0f} (oversold)")
-    elif rsi < 45:   score += 6
-    elif rsi > 75:   score -= 12; reasons.append(f"-12: RSI={rsi:.0f} (overbought)")
-    elif rsi > 60:   score -= 5
+    # RSI, Bollinger %B and Stochastic (mean-reversion) no longer score
+    # (DN-43, user's call): three readings of one fact ("near a recent low",
+    # up to +32), no measurable edge over 250 days (IC +0.002..+0.012), and
+    # without them the DN-43 technical score tested slightly better at 10/20
+    # sessions. They lifted falling stocks into BUY. Still shown as context.
 
     # MACD, 5-day ROC and weekly HH/HL no longer score (DN-43): over 250 days
     # of the liquid universe their points were wrong-signed vs next 5–20
@@ -155,16 +155,6 @@ def technical_score(tech: dict) -> tuple[float, list[str]]:
     elif adx > 30 and sma_ratio < 1: score -= 10; reasons.append(f"-10: Strong downtrend (ADX={adx:.0f})")
     elif adx > 20 and sma_ratio > 1: score += 5
     elif adx > 20 and sma_ratio < 1: score -= 5
-
-    # Bollinger Bands
-    if bb_pct < 0.15:    score += 12; reasons.append(f"+12: Near lower BB (oversold squeeze)")
-    elif bb_pct < 0.35:  score += 6
-    elif bb_pct > 0.85:  score -= 12; reasons.append(f"-12: Near upper BB (overbought)")
-    elif bb_pct > 0.65:  score -= 6
-
-    # Stochastic
-    if stoch_k < 20:    score += 8
-    elif stoch_k > 80:  score -= 8
 
     # Golden/Death cross (SMA 50 vs 200)
     if sma_ratio > 1.02:   score += 8; reasons.append(f"+8: Golden cross (50>200 SMA)")
