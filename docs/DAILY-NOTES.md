@@ -174,6 +174,24 @@ deployed until `diag/dn42_dryrun.py` is reviewed.**
   vs next 5/10/20-session excess returns over the lake's full raw_ohlcv
   history, liquid universe (≥ ₹1 Cr/day). Runs inside the backend pod
   (2.5 GiB limit shared): not during a deep run.
+
+### DN-42 dry run + oversold backtest (2026-11-29 night)
+- DN-42 dry run on run 49: sanity 0/400; 4 missing-delivery stocks get
+  +8 back (no signal change); **BUY 62 → 23** — 39 BUYs sat within ~3 pts
+  of the line and were carried by the market-wide +2.85. **User: hold
+  DN-42** (stays on `alt-approach`).
+- `oversold_backtest.py`: raw_ohlcv 2025-10-27..2026-11-27, 250 days, 1,512
+  liquid symbols, 299k stock-days. Daily xs IC: RSI +0.002..0.005, BB
+  +0.008..0.012, Stoch +0.002..0.007, combined +0.006..0.009; monthly t
+  −0.5..+0.85 — **no reliable edge**. Triple-oversold: +0.47/+0.88/+0.83 pp
+  mean excess but 48–51% hit (skewed), positive in only 7 of 13 months.
+- **New defects (fact, code):** `rs_vs_nifty` is a ratio ≈ 1.0 scored on
+  a 100-scale (`< 80 → −8`), so **every stock always gets −8 technical**
+  (−2 composite), silently (no reason text); MACD thresholds are absolute
+  rupees (±0.5); `roc_5d` compares to 4 sessions back.
+- User: backtest **all** technical rules before changing the factor —
+  `diag/technical_backtest.py` (rules as the code actually scores them,
+  plus an intended 100-scale RS vs the universe median, labelled).
 - `volume_ratio` also uses today's partial bar vs the 20-day mean, so
   09:15 runs read "low volume" everywhere (technical −; same root cause).
 - APLAPOLLO −28.9% in 5d as BUY: real or data artefact — unverified.
