@@ -203,12 +203,17 @@ the test, on a lake copy, before deploy.
   STEP_THRESHOLD/2 (real ones are flat to the paisa). Trade-off: a one-day
   glitch just after a real split drops that correction — a missed
   correction is the safer failure.
-- Re-run `diag/label_recompute.py` on the lab (copies the new `labels.py`
-  into the pod, so it works before deploy). Expect KMEW/CONCORDBIO among
-  the steps and no BANSALWIRE/BONLON/SHIVAMAUTO; second-pass added=0,
-  changed=0, NaN=0.
-- Then commit → CI → pin → deploy; the first backfill recomputes. Check
-  the backend log for `Labels recomputed under version 2`.
+- Dry run 4 (lab, `bc9cb57`): **clean.** 7 steps — AASTHA, BLSE,
+  BUILDPRO, CONCORDBIO, JSWDULUX, KMEW, MOLDTKPAC, all integer factors;
+  BONLON gone. Recompute counts identical to runs 2/3 (BONLON's step
+  touched no stored label); second pass added=0 changed=0 NaN=0. IC on
+  recomputed labels unchanged: 5d −0.090, 10d −0.122, BUY still worst.
+  Remaining >10pp movers (HMAAGRO, BALAXI) are morning-run horizon shifts
+  on volatile smallcaps, not corporate actions — not checked one by one.
+  Note: the copy step must `rm -f` the old `/tmp/lk.duckdb.wal` first, or
+  a stale WAL survives when the live lake has none.
+- Lab pinned to `bc9cb57`; after `apply -k`, check the backend log for
+  `Labels recomputed under version 2` on the first backfill.
 - Re-check the BUY-underperforms finding on the recomputed labels.
 - HFCL/STLTECH missing from the bhavcopy; PASHUPATI −58% unexplained.
 
