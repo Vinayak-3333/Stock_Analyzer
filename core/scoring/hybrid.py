@@ -401,7 +401,7 @@ def risk_score(stock: dict, fund: dict) -> tuple[float, list[str]]:
     atr_pct       = _safe(stock.get("atr_pct"), 2)
 
     # Liquidity: average daily traded value (DN-41, cut-offs chosen by the
-    # user from the 2026-11-30 calibration: < ₹1 Cr flags 63/400, no large
+    # user from the 2026-11-29 calibration: < ₹1 Cr flags 63/400, no large
     # caps). Unknown -> neutral: a missed flag is safer than a false SELL.
     if adv_cr is not None and adv_cr == adv_cr:
         if adv_cr < 1:

@@ -60,11 +60,11 @@ future you) can pick up without re-deriving context.
 | [DN-38](#dn-38) | 2026-11-29 | Labels: final-only (exit bhavcopy + 2 sessions), NSE session calendar, IST-aware counting, split correction; versioned full recompute; IC dedups instead of excluding lab runs |
 | [DN-39](#dn-39) | 2026-11-29 | Regime multiplier moves the signal thresholds, not the score; signals unchanged, score regime-neutral |
 | [DN-40](#dn-40) | 2026-11-29 | The k3s VM becomes the live host (email on, tailnet-only); old e2-micro stays as an unemailed fallback; pins from `master` only |
-| [DN-41](#dn-41) | 2026-11-30 | News never disqualifies (sentiment only, adverse whole-word phrases); Stochastic fixed; liquidity to move to rupee traded value after calibration |
+| [DN-41](#dn-41) | 2026-11-29 | News never disqualifies (sentiment only, adverse whole-word phrases); Stochastic fixed; liquidity to move to rupee traded value after calibration |
 
 ---
 
-## 2026-11-30 — first live email reviewed: false SELLs, dead Stochastic
+## 2026-11-29 (late evening) — first live email reviewed: false SELLs, dead Stochastic
 
 ### Found (verified)
 - Run 48 (first live email): **79 SELLs, all at the disqualified cap 30**.
@@ -86,7 +86,7 @@ future you) can pick up without re-deriving context.
 ### Decisions
 
 #### <a id="dn-41"></a>DN-41 — News never disqualifies; liquidity by rupee value (pending calibration)
-User's calls, 2026-11-30:
+User's calls, 2026-11-29 (evening):
 - **News never disqualifies or touches the risk factor**; it counts once,
   in sentiment. Event words cut to adverse phrases, matched as whole words.
   Professional standard: hard disqualification rests on checkable data.
@@ -122,6 +122,10 @@ User's calls, 2026-11-30:
 - Unverified: Yahoo volumes vs NSE's own.
 
 ### Final dry run (₹1 Cr rule, run 48) — released
+- Deployed 2026-11-29 ~20:20 IST (`b0e3217` → images `d81d377`). Correction:
+  in chat I twice said it was Monday and live had run on old code — it
+  was Sunday evening (VM clock 20:25 IST); no scheduled run happened
+  between the cutover and this deploy.
 - Sanity 0/400 again. ILLIQUID 63 (was 13 on today's volume, 85 on
   shares). WATCH→SELL 13 (was 35); no large cap disqualified.
 - SELL 79 → 69, BUY 40 → 51–53; **79/400 signals change**.
