@@ -217,7 +217,7 @@ def analysis_job(send_email: bool = True):
 
         if send_email and results:
             ts      = datetime.now().strftime("%d %b %Y %H:%M IST")
-            subject = build_subject(results)
+            subject = build_subject(results, market)
             body    = build_email_body(results, ts)
             emailed = send_gmail(subject, body)
 

@@ -108,6 +108,14 @@ the user-side actions are **as far as these notes record** — not checked.
    extra compute in the email path on the 1 GB live VM. Reaches users only
    with the `master` merge (the lab has no Gmail). Update or drop it only
    when `/api/factor-ic` shows a different track record.
+3. Email subject: the 📈/📉 (it only compared BUY vs SELL counts, and
+   reads as market direction) replaced by **`Regime BULLISH|NEUTRAL|
+   BEARISH`**. Label comes from the results' `regime_multiplier` — what
+   actually set the thresholds — not from `market`, which is fetched after
+   the run while the regime is cached 1 h and can disagree. Fallback:
+   `market["market_trend"]`, then `UNKNOWN`. Judgment: the label is a
+   lagging trend classification (it flipped BULL on 11-06 near a top), not
+   a forecast; the subject says "Regime", not "Market".
 
 ### Next session, in this order
 1. Live VM check (branch, image, `free -h`) → merge to `master` → manual

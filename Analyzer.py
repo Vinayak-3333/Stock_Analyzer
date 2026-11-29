@@ -209,13 +209,35 @@ def build_email_body(results, analysis_time):
     return "\n".join(lines)
 
 
-def build_subject(results):
+_REGIME_BY_MULTIPLIER = {1.10: "BULLISH", 1.00: "NEUTRAL", 0.85: "BEARISH"}
+
+
+def run_regime_label(results, market=None):
+    """The regime the run's signals were scored under.
+
+    Taken from the results' regime_multiplier — what actually set the signal
+    thresholds (DN-39). `market` is fetched after the run and the regime is
+    cached for an hour, so it can disagree; it is only the fallback.
+    """
+    for r in results:
+        m = r.get("regime_multiplier")
+        if isinstance(m, (int, float)):
+            label = _REGIME_BY_MULTIPLIER.get(round(float(m), 2))
+            if label:
+                return label
+    trend = (market or {}).get("market_trend")
+    return str(trend).upper() if trend else "UNKNOWN"
+
+
+def build_subject(results, market=None):
+    # The regime label replaced a 📈/📉 that only compared BUY vs SELL counts,
+    # which readers took for the market's direction.
     buys  = sum(1 for r in results if r["signal"] == "BUY")
     sells = sum(1 for r in results if r["signal"] == "SELL")
     date_str = datetime.now().strftime("%a %d %b %Y")
     time_str = datetime.now().strftime("%H:%M")
-    market_trend = "📈" if buys > sells else "📉"
-    return f"{EMAIL_SUBJECT_PREFIX} {time_str} {market_trend} {buys} Buy | {sells} Sell — {date_str}"
+    regime = run_regime_label(results, market)
+    return f"{EMAIL_SUBJECT_PREFIX} {time_str} · Regime {regime} · {buys} Buy | {sells} Sell — {date_str}"
 
 
 # ─────────────────────────────────────────────
