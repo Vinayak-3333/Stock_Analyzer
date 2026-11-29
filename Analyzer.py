@@ -37,7 +37,24 @@ RECIPIENT_EMAIL     = os.environ.get("RECIPIENT_EMAIL", GMAIL_SENDER)
 EMAIL_SUBJECT_PREFIX = "[StockRadar IN]"
 
 # Max stocks per email (ranked by score).
-MAX_STOCKS_PER_EMAIL = 12
+MAX_STOCKS_PER_EMAIL = 12   # legacy; per-section limits below
+
+
+def _env_int(name, default):
+    try:
+        return max(0, int(os.environ.get(name, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+# Rows per section (user, 2026-11-29: show more of each run's 400 stocks).
+EMAIL_MAX_BUY   = _env_int("EMAIL_MAX_BUY", 25)
+EMAIL_MAX_SELL  = _env_int("EMAIL_MAX_SELL", 25)
+EMAIL_MAX_WATCH = _env_int("EMAIL_MAX_WATCH", 15)
+
+
+def _shown(n_shown, n_total):
+    return f"{n_total} stocks" if n_shown >= n_total else f"showing {n_shown} of {n_total}"
 
 # If True, only include stocks with confirmed promoter buying.
 REQUIRE_PROMOTER_BUY = False
@@ -120,24 +137,24 @@ def build_email_body(results, analysis_time):
     lines.append("")
 
     if buys:
-        lines.append(f"🟢  BUY SIGNALS ({len(buys)} stocks)")
+        lines.append(f"🟢  BUY SIGNALS ({_shown(min(len(buys), EMAIL_MAX_BUY), len(buys))})")
         lines.append("─" * 120)
         lines.append(f"  {'Symbol':<10} {'Price':>10}  {'Score':>7}  {'RSI':>7}  {'Volatility':>12}  {'Bands':>10}  Promoter")
-        for r in buys[:MAX_STOCKS_PER_EMAIL]:
+        for r in buys[:EMAIL_MAX_BUY]:
             lines.append(fmt_row(r))
         lines.append("")
 
     if sells:
-        lines.append(f"🔴  SELL / EXIT SIGNALS ({len(sells)} stocks)")
+        lines.append(f"🔴  SELL / EXIT SIGNALS ({_shown(min(len(sells), EMAIL_MAX_SELL), len(sells))})")
         lines.append("─" * 120)
-        for r in sells[:MAX_STOCKS_PER_EMAIL]:
+        for r in sells[:EMAIL_MAX_SELL]:
             lines.append(fmt_row(r))
         lines.append("")
 
     if watch:
-        lines.append(f"🔵  WATCH LIST ({len(watch)} stocks)")
+        lines.append(f"🔵  WATCH LIST ({_shown(min(len(watch), EMAIL_MAX_WATCH), len(watch))})")
         lines.append("─" * 120)
-        for r in watch[:5]:
+        for r in watch[:EMAIL_MAX_WATCH]:
             lines.append(fmt_row(r))
         lines.append("")
 
