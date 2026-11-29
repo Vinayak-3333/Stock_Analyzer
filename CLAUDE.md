@@ -35,11 +35,11 @@ npm run dev        # Vite dev server on http://localhost:5173
 npm run build
 npm run lint       # ESLint (frontend only; no Python linter is configured)
 
-# Start both at once (Windows)
-start.bat
+# Live VM (GCP e2-micro, on the VM): pull master's CI images, serve via Tailscale Funnel
+docker compose -f docker-compose.funnel.yml -f docker-compose.pull.yml up -d
 
-# Full self-hosted deployment (NAS/Docker)
-docker compose -f docker-compose.nas.yml up -d
+# k3s lab (on the lab VM, from deploy/k8s/lab): apply the pinned manifests
+sudo k3s kubectl apply -k .      # every kubectl command needs -n stockradar
 
 # Optional Kafka + Zookeeper + Redis streaming stack
 docker compose up -d
@@ -58,7 +58,7 @@ There is no test framework configured. `test_new_apis.py` and `check_status.py` 
 
 FastAPI + APScheduler. Cron-fires the modular pipeline at 09:15 and 15:30 IST on weekdays, persists each run to SQLite (`backend/data/stockradar.db`, `runs` table with results as JSON), and serves the REST API the React dashboard consumes (`/api/latest`, `/api/history`, `/api/runs/{id}`, `/api/trigger`, `/api/market`, `/api/status`). All API responses pass through `sanitize_floats` — NaN/Inf must never reach JSON.
 
-**Auth & hardening (`alt-approach` branch only — `master` is still unauthenticated).** `backend/auth.py` adds Google OIDC behind a BFF session cookie; every `/api/*` route except `/api/health` requires `require_user`, and state-changing routes also require `require_csrf`. `backend/security.py` adds security headers, a sliding-window rate limiter and the authenticated `/docs`; `backend/audit.py` writes the audit trail to `backend/data/audit.log`. **The middleware order in `api.py` is load-bearing** — `CORS → SecurityHeaders → NoCache → Session → RateLimit → routes`. The rate limiter must stay inside `SessionMiddleware` (it reads `request.session` for the identity) and CORS must stay outermost (otherwise 401/403/429 responses reach the browser without CORS headers, as an opaque "Network Error"). Likewise `require_user` must precede `require_csrf` in a route's `dependencies=[]`, or anonymous callers get 403 instead of 401. Run `python backend/_verify_security.py` after touching any of it.
+**Auth & hardening (on both branches since DN-23 merged it to `master`).** `backend/auth.py` adds Google OIDC behind a BFF session cookie; every `/api/*` route except `/api/health` requires `require_user`, and state-changing routes also require `require_csrf`. `backend/security.py` adds security headers, a sliding-window rate limiter and the authenticated `/docs`; `backend/audit.py` writes the audit trail to `backend/data/audit.log`. **The middleware order in `api.py` is load-bearing** — `CORS → SecurityHeaders → NoCache → Session → RateLimit → routes`. The rate limiter must stay inside `SessionMiddleware` (it reads `request.session` for the identity) and CORS must stay outermost (otherwise 401/403/429 responses reach the browser without CORS headers, as an opaque "Network Error"). Likewise `require_user` must precede `require_csrf` in a route's `dependencies=[]`, or anonymous callers get 403 instead of 401. Run `python backend/_verify_security.py` after touching any of it.
 
 ### core/ module layout
 
@@ -110,16 +110,20 @@ FinBERT (`transformers`/`torch`) is commented out in `requirements.txt`, and `ka
 
 ### Configuration
 
-`.env` at the project root is loaded by both `backend/api.py` and `core/pipeline.py` (works regardless of launch CWD); missing keys are backfilled from `.env.nas.example`. **No market-data API keys are required** — NSE and Yahoo need no credentials, and the keyed-provider vars were removed with the provider chain. Key vars: `GMAIL_SENDER` / `GMAIL_APP_PASSWORD` / `RECIPIENT_EMAIL`, `DEEP_ANALYSIS_COUNT` (Tier-2 shortlist size, default 400), `FUNDAMENTALS_CACHE_TTL_DAYS` (DuckDB fundamentals cache TTL, default 7), `SYMBOL_META_TTL_DAYS` (company name / industry cache TTL, default 30), `BHAVCOPY_BACKFILL_DAYS` (bhavcopy gap-fill window, default 45), `TIER2_WORKERS` (Tier-2 thread pool, default 32), `TIER2_DEADLINE_MINUTES` (hard Tier-2 wall-clock budget, default 20 — run continues with partial results), `BULK_PARALLEL_CHUNKS` (parallel bulk yf.download chunks, default 2), `ANALYSIS_STALE_MINUTES` (wedged-run guard in the backend, default 90).
+`.env` at the project root is loaded by both `backend/api.py` and `core/pipeline.py` (works regardless of launch CWD). `.env` is the **only** config source — there is no backfill from any example file (DN-11); `.env.example` is the committable, placeholder-only template. **No market-data API keys are required** — NSE and Yahoo need no credentials, and the keyed-provider vars were removed with the provider chain. Key vars: `GMAIL_SENDER` / `GMAIL_APP_PASSWORD` / `RECIPIENT_EMAIL`, `DEEP_ANALYSIS_COUNT` (Tier-2 shortlist size, default 400), `FUNDAMENTALS_CACHE_TTL_DAYS` (DuckDB fundamentals cache TTL, default 7), `SYMBOL_META_TTL_DAYS` (company name / industry cache TTL, default 30), `BHAVCOPY_BACKFILL_DAYS` (bhavcopy gap-fill window, default 45), `TIER2_WORKERS` (Tier-2 thread pool, default 32), `TIER2_DEADLINE_MINUTES` (hard Tier-2 wall-clock budget, default 20 — run continues with partial results), `BULK_PARALLEL_CHUNKS` (parallel bulk yf.download chunks, default 2), `ANALYSIS_STALE_MINUTES` (wedged-run guard in the backend, default 90).
 
 ### Frontend (`frontend/`)
 
-React 19 + Vite, essentially a single-component app in `src/App.jsx` with the dark theme in `src/index.css`. Talks to the backend via `VITE_API_URL` (Vercel: full backend URL; Docker/NAS: `/api`, proxied by nginx).
+React 19 + Vite, essentially a single-component app in `src/App.jsx` with the dark theme in `src/index.css`. Talks to the backend via `VITE_API_URL` (`/api` in the Docker images, where nginx serves the SPA and proxies `/api` and `/auth` on one origin; unset in dev, it defaults to `http://localhost:8000/api`).
 
 ### Deployment
 
-Pushing to `master` triggers both a Vercel frontend rebuild and a GitHub Actions workflow (`.github/workflows/docker-images.yml`) that publishes backend + frontend images to ghcr.io. The Vercel deployment and the NAS Docker deployment (`docker-compose.nas.yml`) are independent — don't mix their configs.
+GitHub Actions (`.github/workflows/docker-images.yml`) builds backend + frontend images to ghcr.io on pushes to **`master`** (`:latest` + `:<sha>`) and **`alt-approach`** (`:<sha>` only); pushes that touch only docs, `*.md` or `deploy/k8s/**` don't build.
+
+- **Live** — GCP `e2-micro` (always free) running `docker-compose.funnel.yml` + `docker-compose.pull.yml`, pulling `master`'s `:latest`, public over Tailscale Funnel (DN-21/22). This is the only host with the scheduler and Gmail. Runbook: `docs/DEPLOYMENT.md` Part 2.
+- **Lab** — k3s on a separate GCP VM (DN-26), manifests in `deploy/k8s/lab/`, tailnet-only, no scheduler or Gmail (DN-27). Images are pinned by SHA in `kustomization.yaml`: push the code, wait for CI green, then push the pin as a **separate** commit (pushing both together tags the images under the pin commit's SHA).
+- **Not deployment targets:** Vercel was dropped in DN-16 (a split frontend is cross-site and weakens the cookie posture), and `frontend/vercel.json`, `docker-compose.nas.yml`, `docker-compose.cloud.yml` (Caddy/Oracle, `docs/DEPLOYMENT.md` Part 3 — only worth it for a custom domain) and `start.bat` are leftovers from earlier topologies.
 
 ## Platform Notes
 
-Development happens on Windows — timezone-sensitive code uses `pytz` with `Asia/Kolkata`, and the backend sets `PYTHONUTF8=1` and filters harmless `WinError 10054` asyncio noise.
+Development happens on a Linux machine (repo on an NTFS mount); `gh` is available but kubectl/gcloud and the Python data deps are not, so pipeline logic is tested with stdlib harnesses or on the lab. Both deployments run in containers with `TZ=Asia/Kolkata`; timezone-sensitive code uses `pytz` with `Asia/Kolkata` anyway. The backend's `PYTHONUTF8=1` and `WinError 10054` log filter are leftovers from the original Windows development — harmless, kept.

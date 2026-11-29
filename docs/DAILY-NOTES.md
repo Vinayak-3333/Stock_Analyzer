@@ -61,6 +61,38 @@ future you) can pick up without re-deriving context.
 
 ---
 
+## 2026-11-29 (later) — CLAUDE.md drift, last env backfill removed
+
+### Shipped
+- **CLAUDE.md brought up to date** (item 1 of the next-session list):
+  auth is on both branches (DN-23); `.env` is the only config source
+  (DN-11); Deployment now describes CI on `master` + `alt-approach`, the
+  live GCP `e2-micro` + Funnel host and the k3s lab with its pin order;
+  run commands are the live/lab ones instead of `start.bat` / NAS compose;
+  dev machine is Linux. The Windows-only bits in `api.py` (`PYTHONUTF8`,
+  `WinError 10054` filter) are described as harmless leftovers, not removed.
+- **`core/pipeline.py` no longer backfills env from `.env.nas.example`**
+  (item 2). DN-11 removed it from `api.py` only.
+
+### Found
+- The removed backfill was behaviour-neutral, checked rather than assumed:
+  the only keys it supplied that `.env` lacks are `DEEP_ANALYSIS_COUNT=400`
+  and `FUNDAMENTALS_CACHE_TTL_DAYS=7`, both identical to the code defaults.
+  The file is gitignored and CI builds from a git checkout, so it never
+  reached the live or lab images — only local runs ever read it.
+
+### Decisions
+- Left `start.bat`, `docker-compose.nas.yml`, `docker-compose.cloud.yml` and
+  `frontend/vercel.json` in the repo, listed in CLAUDE.md as leftovers
+  rather than deleted. Deleting them is a separate cleanup; not in scope.
+
+### Open
+- The pipeline change builds an `alt-approach` `:<sha>` image; no lab pin
+  for it on its own — it rides along with the next pin.
+- Next: item 3 (per-factor IC on the v2 labels), then the master merge.
+
+---
+
 ## 2026-11-29
 
 Audited the forward-return labels (`core/backtest/labels.py`) on the lab
@@ -216,14 +248,14 @@ the test, on a lake copy, before deploy.
   2026-11-29 01:51:41: `Labels recomputed under version 2`, counts
   identical to dry run 4 (5d 12,294 → 11,100; 10d 8,287 → 7,104; 20d
   1,525 → 741, 784 pending). Live VM not yet moved.
-- **Next session, in this order** (agreed 2026-11-29):
-  1. CLAUDE.md drift: auth line still says `master` is unauthenticated
+- **Next session, in this order** (agreed 2026-11-29; items 1–2 done later the same day):
+  1. ~~CLAUDE.md drift~~: auth line still says `master` is unauthenticated
      (wrong since DN-23); `.env.nas.example` backfill sentence (wrong since
      DN-11); "Development happens on Windows" (now Linux dev machine, GCP
      VMs); Deployment section is Vercel/NAS (Vercel dropped in DN-16; CI
      builds `master` + `alt-approach`; live = GCP e2-micro + Funnel,
      DN-21/22; lab = k3s, DN-26); `start.bat` / NAS compose as run commands.
-  2. Code: `core/pipeline.py:33-39` still backfills env from the gitignored
+  2. ~~Code~~: `core/pipeline.py:33-39` still backfills env from the gitignored
      `.env.nas.example` — DN-11 removed it from `api.py` only. Delete it.
   3. BUY underperformance: per-factor IC breakdown on the v2 labels to find
      which factor inverts the composite at 5d/10d.
