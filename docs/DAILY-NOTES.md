@@ -98,9 +98,36 @@ change of the last month was dry-run or deployed there before live. That
 net is gone. Not decided: whether to rebuild a small test environment
 later; for now diag scripts on lake copies stand in.
 
+### Cutover verified (2026-11-29 evening)
+- Old e2-micro: `GMAIL_APP_PASSWORD` blank in the container; still on the
+  2026-10-26 image (not pulled).
+- k3s VM: checkout on `master` `65e88c3`; Gmail keys in the pod; backend
+  rolled out on `52b02f6`; 0915 CronJob `email=true` (1530 `configured` in
+  the same apply, not checked separately).
+- Manual run `cutover-check-1` emailed at 18:22 IST: 400 analysed, 40 BUY /
+  79 SELL / 242 WATCH, caveat above the BUY list. Subject and "only one
+  email" awaiting the user's confirmation.
+
+### Found in that email (to verify before any fix)
+1. **All 79 SELLs score exactly 30.0 — the disqualified cap**, and include
+   large liquid names (EICHERMOT, PNB, AJANTPHARM, MCX, KAJARIACER).
+   `risk_score` disqualifies on avg volume < 50k, pledge > 50%, mcap <
+   ₹500 Cr or a fraud/regulatory event. Which fired is unknown — candidates
+   (unverified): volume-unit mix-up (stocksTraded volume is in lakhs), or
+   news tagging SEBI/RBI stories "regulatory". Affects the email's "EXIT"
+   list and every SELL label/IC figure; may explain the 35% of rows with
+   no clean implied multiplier.
+2. **APLAPOLLO BUY after −28.9% in 5 days** (RSI 18.7, below lower BB,
+   MACD bearish) shown as "↑ Uptrend" — that line is `golden_cross` only
+   (SMA50 > SMA200), a lagging flag. Real fall vs data artefact (split
+   mismatch Yahoo vs NSE): unknown.
+3. **Stoch=50 on all three detailed stocks** — 50.0 is the code's fallback
+   (`technical.py:93,195`, `pipeline.py:583`); likely not computed.
+4. SELL section uncapped (79 rows vs 12 BUY); footer prints "IST IST".
+
 ### Open
-- Verify the first emailed run on the cluster (a manual run, or Monday
-  09:15): one email, subject `Regime …`, caveat above the BUY list.
+- Diagnose 1 and 3 from the latest run's `results_json` (query handed to
+  the user), then decide fixes.
 - GCP trial ends 2027-01-23 — now covers the live host itself.
 - `docs/DEPLOYMENT.md` and `docs/k8s/PLAN.md` still describe the cluster
   as a lab; update when convenient.
