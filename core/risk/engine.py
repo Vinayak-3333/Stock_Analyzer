@@ -22,7 +22,7 @@ MAX_SECTOR_PCT        = 0.25    # No sector > 25%
 STOP_LOSS_ATR_MULT    = 2.0     # Stop = price - 2*ATR
 TARGET_ATR_MULT       = 3.0     # Target = price + 3*ATR (3:1 R/R)
 MIN_REWARD_RISK_RATIO = 2.0     # Skip if R/R < 2:1
-MIN_AVG_VOLUME        = 100_000 # Minimum daily avg volume
+MIN_AVG_TRADED_VALUE_CR = 1.0   # ₹ Cr/day, 20 completed sessions (DN-41; same cut-off as risk_score)
 MAX_PLEDGED_PCT       = 30.0    # Skip if pledged > 30%
 MIN_MARKET_CAP_CR     = 500.0   # Skip if market cap < 500 Cr
 
@@ -33,7 +33,7 @@ def assess_stock_risk(
     symbol:        str,
     price:         float,
     atr:           float,
-    avg_volume:    float,
+    avg_traded_value_cr: Optional[float],
     pledged_pct:   float = 0,
     market_cap_cr: float = 5000,
     delivery_pct:  float = 50,
@@ -48,8 +48,10 @@ def assess_stock_risk(
     is_tradeable = True
 
     # ── Hard filters ──────────────────────────────────────────────────────────
-    if avg_volume < MIN_AVG_VOLUME:
-        flags.append(f"ILLIQUID: avg volume {avg_volume:,.0f} < {MIN_AVG_VOLUME:,}")
+    # Was today's share volume vs 100k shares — partial at 09:15 and blind to
+    # price (DN-41). Unknown value -> no flag.
+    if avg_traded_value_cr is not None and avg_traded_value_cr < MIN_AVG_TRADED_VALUE_CR:
+        flags.append(f"ILLIQUID: avg traded ₹{avg_traded_value_cr:.2f} Cr/day < ₹{MIN_AVG_TRADED_VALUE_CR:g} Cr")
         is_tradeable = False
 
     if pledged_pct > MAX_PLEDGED_PCT:
@@ -194,7 +196,7 @@ def apply_risk_to_results(
             symbol        = r.get("symbol", ""),
             price         = price,
             atr           = atr,
-            avg_volume    = r.get("live_volume") or r.get("avg_volume", 200000),
+            avg_traded_value_cr = r.get("avg_traded_value_cr"),
             pledged_pct   = r.get("pledged_pct") or 0,
             market_cap_cr = r.get("market_cap_cr") or 5000,
             delivery_pct  = r.get("delivery_pct_5d") or r.get("delivery_pct") or 50,

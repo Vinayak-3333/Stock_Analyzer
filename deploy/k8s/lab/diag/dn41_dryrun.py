@@ -49,6 +49,15 @@ def liq(av):
     return 0, False
 
 
+def liq_value(adv_cr):
+    """DN-41 final rule: average daily traded value, Rs Cr."""
+    if adv_cr is None: return 0, False
+    if adv_cr < 1: return -30, True
+    if adv_cr < 5: return -15, False
+    if adv_cr > 50: return 10, False
+    return 0, False
+
+
 def rest(pledge, mcap, atr):
     d, dq = 0, False
     if pledge > 50: d -= 25; dq = True
@@ -130,9 +139,9 @@ for r in R:
                                       ("pledge/mcap", dq_rest)) if on])
 
     g = hist.get(r.get("symbol"))
-    vols = g.volume.tail(20) if g is not None else None
-    av20 = float(vols.mean()) if vols is not None and len(vols) >= 5 else None
-    l_new, dq_liq_new = liq(av20 if av20 is not None else 100_000)
+    val = (g.close * g.volume).tail(20) if g is not None else None
+    adv = float(val.mean()) / 1e7 if val is not None and len(val) >= 5 else None
+    l_new, dq_liq_new = liq_value(adv)
     risk_new = clamp(70 + l_new + d_rest)
     k = pct_k(g) if g is not None else None
     tech_new = clamp(f["technical"] + (8 if k is not None and k < 20 else -8 if k is not None and k > 80 else 0))
@@ -151,7 +160,7 @@ d = pd.DataFrame(rows)
 print(f"\nsanity: risk rebuild failed {recon_fail}/{len(R)}; old signal mismatches {old_sig_mismatch}/{len(R)}"
       "  (both should be ~0 before trusting anything below)")
 print("old disqualified by cause (a stock can have several):", dict(cause))
-print("ILLIQUID: today's volume", int(d.illiq_today.sum()), "-> 20-session average", int(d.illiq_avg20.sum()))
+print("ILLIQUID: today's volume (shares)", int(d.illiq_today.sum()), "-> 20-session traded value < Rs 1 Cr", int(d.illiq_avg20.sum()))
 ks = d.k.dropna()
 print(f"Stochastic %K: n={len(ks)}  <20: {(ks < 20).sum()}  >80: {(ks > 80).sum()}")
 

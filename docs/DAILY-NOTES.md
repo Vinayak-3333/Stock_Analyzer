@@ -106,8 +106,25 @@ User's calls, 2026-11-30:
 - **Shipped now** without the liquidity change: news, Stochastic, email
   (SELL list capped at 12, footer "IST IST").
 
+### Liquidity calibration (`diag/dn41_liquidity.py`, run 48)
+- Avg daily traded value (20 sessions, Yahoo daily volume × close): median
+  ₹17.6 Cr; 25% < ₹2.8 Cr; 10% < ₹0.36 Cr; 5% < ₹0.07 Cr.
+- Under ₹0.25 / 0.5 / 1 / 2 / 5 Cr: 35 / 46 / 63 / 83 / 128 stocks; no
+  company > ₹10,000 Cr until ₹5 Cr (HATSUN, ₹2.66 Cr).
+- The 50k-share rule flagged PTCIL (₹42.5 Cr/day at ₹25,465/share),
+  SHRIPISTON ₹18.6 Cr, DYNAMATECH ₹17.7 Cr, ETHOSLTD ₹13.1 Cr — shares
+  are blind to price.
+- **User chose ₹1 Cr/day** (fits orders up to ~₹1–2 lakh at ~1–2% of daily
+  value — rule-of-thumb judgment, no official NSE/SEBI cut-off known).
+  Bands: < ₹1 Cr −30 + disqualified; ₹1–5 Cr −15; ₹5–50 Cr 0; > ₹50 Cr
+  +10. Unknown → neutral. Same cut-off now drives the risk engine's
+  ILLIQUID flag / `is_tradeable` (was today's shares vs 100k).
+- Unverified: Yahoo volumes vs NSE's own.
+
 ### Open
-- Liquidity calibration → pick ₹ cut-off → dry run → deploy.
+- Final dry run of the ₹1 Cr rule (`dn41_dryrun.py`, updated) → deploy.
+- Risk engine flags pledge > 30% while risk_score disqualifies > 50% —
+  inconsistent thresholds, not addressed.
 - `volume_ratio` also uses today's partial bar vs the 20-day mean, so
   09:15 runs read "low volume" everywhere (technical −; same root cause).
 - APLAPOLLO −28.9% in 5d as BUY: real or data artefact — unverified.

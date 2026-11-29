@@ -104,6 +104,7 @@ def compute_technical_features(
         "volume_ratio": 1.0,
         "volume_surge": False,
         "avg_volume_20": None,
+        "avg_traded_value_20_cr": None,
         "rs_vs_nifty": 1.0,
         "near_52w_high": False,
         "breakout_52w": False,
@@ -279,9 +280,16 @@ def compute_technical_features(
         # Liquidity input for risk_score: mean of the last 20 COMPLETED
         # sessions. Today's live bar is partial (minutes old at 09:15), so it
         # is left out when present (DN-41).
-        done = volume.iloc[:-1] if df.attrs.get("live_bar") else volume
+        live = bool(df.attrs.get("live_bar"))
+        done = volume.iloc[:-1] if live else volume
         avg20 = done.tail(20).mean() if len(done) >= 5 else None
         features["avg_volume_20"] = float(avg20) if avg20 is not None and avg20 == avg20 else None
+        # Average daily traded VALUE in ₹ Cr (close × volume), same sessions.
+        # The liquidity rule's input (DN-41): shares penalised high-priced
+        # stocks (PTCIL trades ₹42 Cr/day on 17k shares).
+        val = ((close.iloc[:-1] if live else close) * done).tail(20)
+        adv = val.mean() / 1e7 if len(val) >= 5 else None
+        features["avg_traded_value_20_cr"] = round(float(adv), 4) if adv is not None and adv == adv else None
     except Exception:
         logger.debug("Volume analysis failed; using defaults.", exc_info=True)
         features["volume_ratio"] = 1.0

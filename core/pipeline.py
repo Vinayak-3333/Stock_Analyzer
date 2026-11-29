@@ -529,12 +529,10 @@ def _score_inputs(
             v for v in (quote.get("sector"), quote.get("industry"), quote.get("basic_industry")) if v
         ),
         "market_cap_cr": features.get("f_market_cap_cr"),
-        # KNOWN BUG, kept on purpose for now (DN-41): this is today's volume so
-        # far, not an average, so the 09:15 run over-flags ILLIQUID. Switching
-        # to the 20-session average under the same 50k-SHARE rule flagged 85
-        # of 400 (HATSUN, ₹23,800 Cr), so the fix waits for a rupee-value
-        # rule calibrated on data (diag/dn41_liquidity.py).
-        "avg_volume": quote.get("totalTradedVolume"),
+        # Liquidity = average daily traded value, ₹ Cr, last 20 COMPLETED
+        # sessions (DN-41). Was today's share volume so far, which flagged
+        # most stocks ILLIQUID at 09:15. None -> neutral in risk_score.
+        "avg_traded_value_cr": features.get("t_avg_traded_value_20_cr"),
         "pledged_pct": features.get("f_pledged_pct"),
         "atr_pct": features.get("t_atr_pct"),
         "event_type": features.get("s_event_type"),
@@ -598,6 +596,9 @@ def _price_and_technical_fields(features: dict, quote: dict) -> dict:
         "sma_50": round(_clean_number(features.get("t_sma_50"), 0) or 0, 2),
         "intraday_change": _clean_number(quote.get("pChange"), 0) or 0,
         "live_volume": quote.get("totalTradedVolume"),
+        # Liquidity used by risk_score and the risk engine (DN-41): ₹ Cr/day,
+        # mean of the last 20 completed sessions.
+        "avg_traded_value_cr": _clean_number(features.get("t_avg_traded_value_20_cr")),
         # NSE's clock for this price (ISO); None means it came from Yahoo history.
         "price_as_of": _iso_or_none(parse_nse_time(quote.get("as_of"))),
     }

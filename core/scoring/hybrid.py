@@ -395,19 +395,22 @@ def risk_score(stock: dict, fund: dict) -> tuple[float, list[str]]:
     reasons = []
     disqualified = False
 
-    avg_volume    = _safe(stock.get("avg_volume"), 100000)
+    adv_cr        = stock.get("avg_traded_value_cr")   # ₹ Cr/day, 20 sessions
     pledged_pct   = _safe(fund.get("pledged_pct"), 0)
     market_cap_cr = _safe(fund.get("market_cap_cr"), 1000)
     atr_pct       = _safe(stock.get("atr_pct"), 2)
 
-    # Liquidity filter
-    if avg_volume < 50000:
-        score -= 30; disqualified = True
-        reasons.append(f"-30: ILLIQUID (avg volume={avg_volume:,.0f} — operator risk)")
-    elif avg_volume < 200000:
-        score -= 15; reasons.append(f"-15: Low liquidity (avg volume={avg_volume:,.0f})")
-    elif avg_volume > 1000000:
-        score += 10; reasons.append(f"+10: High liquidity")
+    # Liquidity: average daily traded value (DN-41, cut-offs chosen by the
+    # user from the 2026-11-30 calibration: < ₹1 Cr flags 63/400, no large
+    # caps). Unknown -> neutral: a missed flag is safer than a false SELL.
+    if adv_cr is not None and adv_cr == adv_cr:
+        if adv_cr < 1:
+            score -= 30; disqualified = True
+            reasons.append(f"-30: ILLIQUID (avg traded ₹{adv_cr:.2f} Cr/day — impact & operator risk)")
+        elif adv_cr < 5:
+            score -= 15; reasons.append(f"-15: Low liquidity (avg traded ₹{adv_cr:.1f} Cr/day)")
+        elif adv_cr > 50:
+            score += 10; reasons.append(f"+10: High liquidity (avg traded ₹{adv_cr:.0f} Cr/day)")
 
     # Pledged shares (promoter pledging = hidden risk)
     if pledged_pct > 50:
