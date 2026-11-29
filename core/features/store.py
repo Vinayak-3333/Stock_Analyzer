@@ -145,8 +145,8 @@ def compute_all_features(
         risk_score                     * WEIGHTS["risk"]
     )
 
-    # Apply regime multiplier
-    composite *= result["regime_multiplier"]
+    # Regime-neutral, like final_score: the regime multiplier moves the signal
+    # thresholds, not the score (DN-39). It stays in result["regime_multiplier"].
     composite = max(0, min(100, composite))
 
     result["composite_score"] = round(composite, 1)

@@ -622,7 +622,11 @@ def _result_from_features(symbol: str, features: dict, quote: dict, score_result
     return {
         "symbol": symbol.replace(".NS", ""),
         "score": round(score, 1),
-        "signal": score_result.get("signal") or _signal(score),
+        # Fallback only (final_score missing): the regime moves the thresholds,
+        # not the score (DN-39), so apply the multiplier for the label alone.
+        "signal": score_result.get("signal") or _signal(
+            score * (_clean_number(score_result.get("regime_multiplier")
+                                   or features.get("regime_multiplier"), 1.0) or 1.0)),
         **_price_and_technical_fields(features, quote),
         "promoter_action": "NEUTRAL",
         "promoter_detail": "Handled by modular fundamental/institutional features",

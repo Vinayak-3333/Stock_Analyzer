@@ -41,7 +41,12 @@ def save_event(event: dict[str, Any]) -> None:
 def save_score_history(result: dict[str, Any], run_id: str | None = None) -> None:
     try:
         conn = get_lake()
-        factor_scores = result.get("factor_scores") or {}
+        factor_scores = dict(result.get("factor_scores") or {})
+        # Not a factor: the regime multiplier behind this row's signal. Its
+        # presence also marks the score as regime-neutral (DN-39); rows
+        # without it hold the old score × multiplier.
+        if result.get("regime_multiplier") is not None:
+            factor_scores["_regime_multiplier"] = result.get("regime_multiplier")
         conn.execute(
             """
             INSERT INTO score_history

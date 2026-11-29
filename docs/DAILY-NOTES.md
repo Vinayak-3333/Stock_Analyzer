@@ -58,6 +58,59 @@ future you) can pick up without re-deriving context.
 | [DN-36](#dn-36) | 2026-11-06 | Sector factor: per-stock sector-index momentum vs NIFTY; crude/rupee rules keyed on the regime's trend strings |
 | [DN-37](#dn-37) | 2026-11-28 | Derive a sector index from NSE's sector/industry when NSE gives none; NSE's own index always wins |
 | [DN-38](#dn-38) | 2026-11-29 | Labels: final-only (exit bhavcopy + 2 sessions), NSE session calendar, IST-aware counting, split correction; versioned full recompute; IC dedups instead of excluding lab runs |
+| [DN-39](#dn-39) | 2026-11-29 | Regime multiplier moves the signal thresholds, not the score; signals unchanged, score regime-neutral |
+
+---
+
+## 2026-11-29 (night) — regime multiplier moved to the thresholds
+
+### Decisions
+
+#### <a id="dn-39"></a>DN-39 — The regime moves the thresholds, not the score
+`combine_factor_scores` now returns the regime-neutral blend as the score
+and takes the signal from score × multiplier against the usual 75/60/40, so
+a bull-regime BUY needs a blend ≥ 68.2 and a bear one ≥ 88.2.
+
+**This does not fix BUY bunching on bull days, and was chosen knowing that.**
+`score × 1.10 ≥ 75` is the same test as `score ≥ 68.2`, so signals are
+identical — checked against the previous `hybrid.py` over 308,002 cases
+(random factors, all regimes, disqualified, ML blend, and a 1e-4 sweep
+around both boundaries): 0 mismatches. I had offered this option without
+saying so; the user chose it once that was clear. The gain is measurement:
+the stored score no longer shifts every stock together when the regime
+flips, so pooled IC and score deltas stop mixing in market timing, and
+the regime's effect on signals can be measured on its own before deciding
+to remove or shrink it (rejected for now: dropping the regime, a smaller
+fixed shift — both rest on one observed regime flip).
+
+Storage: `_regime_multiplier` goes into `factor_scores_json`, not a new
+column — DuckDB can refuse `ALTER TABLE` on a table with an index, and
+`score_history` has one. The key also marks a row as regime-neutral.
+
+### Shipped
+- `core/scoring/hybrid.py`: `signal_for()` + `_finish()`; the live refresh
+  uses the same `combine_factor_scores`, so it follows automatically.
+- `core/features/store.py`: `composite_score` (the fallback when
+  `final_score` is missing) is regime-neutral too; the pipeline fallback
+  applies the multiplier to the label only.
+- `Analyzer.py`: removed `MIN_SCORE = 60` from the email's BUY/WATCH
+  sections and subject. It could never bite under the old scores (a WATCH
+  implied ≥ 60) but would have silently dropped bull-regime WATCHes scoring
+  54.5–60 under the new ones.
+- `core/events/store.py`: writes `_regime_multiplier`.
+
+### Expect after deploy
+- In a bull regime scores read ~9% lower than before for the same signals.
+- The first run logs a one-off burst of score-change events vs the old
+  multiplied scores; regime flips no longer cause such bursts.
+- Pooled `ic` spans old and new rows until the window rolls past them
+  (~90 days); `ic_cross_sectional` is unaffected (constant per entry point).
+
+### Open
+- Dashboard `scoreColor` turns green at 75, so a bull-regime BUY at 68–75
+  shows blue. Cosmetic; the signal badge is right.
+- Revisit removing or shrinking the regime effect once labels span more
+  than one regime flip.
 
 ---
 

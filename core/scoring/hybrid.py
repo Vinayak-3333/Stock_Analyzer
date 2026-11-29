@@ -451,6 +451,25 @@ def risk_score(stock: dict, fund: dict) -> tuple[float, list[str]]:
 
 # ── Final Blended Score ────────────────────────────────────────────────────────
 
+def signal_for(adjusted: float) -> str:
+    """Signal label for a regime-adjusted score (score × multiplier)."""
+    if adjusted >= 75:   return "BUY"
+    if adjusted >= 60:   return "WATCH"
+    if adjusted >= 40:   return "HOLD"
+    return "SELL"
+
+
+def _finish(weighted: float, multiplier: float, disqualified: bool,
+            ml_prob: Optional[float]) -> float:
+    """Multiplier → optional ML blend → disqualified cap → clamp → round."""
+    v = weighted * multiplier
+    if ml_prob is not None:
+        v = v * 0.65 + ml_prob * 100 * 0.35
+    if disqualified:
+        v = min(v, 30.0)
+    return round(_clamp(v), 1)
+
+
 def combine_factor_scores(
     factor_scores: dict,
     regime: int = 1,
@@ -463,34 +482,22 @@ def combine_factor_scores(
     Shared by calculate_final_score() and the intraday live refresh, which
     recomputes only the technical factor and the regime and must combine
     them exactly the same way. Missing factors count as neutral (50).
+
+    The regime moves the **signal thresholds, not the score** (DN-39):
+    ``final_score`` is the regime-neutral blend, and the signal is taken from
+    the regime-adjusted value, so BUY effectively means final ≥ 75 / m
+    (68.2 in a bull regime, 88.2 in a bear one). Signals are exactly what
+    they were when the multiplier scaled the score; only the stored score
+    changes, so it stops shifting every stock together when the regime flips
+    and the factor IC measures stock selection, not market timing.
     """
     weighted = sum(
         _safe(factor_scores.get(name), 50.0) * weight for name, weight in WEIGHTS.items()
     )
-
-    # Regime multiplier
     multiplier = REGIME_MULTIPLIER.get(regime, 1.0)
-    weighted *= multiplier
 
-    # Blend with ML model probability (if available)
-    if ml_prob is not None:
-        ml_score = ml_prob * 100
-        final = weighted * 0.65 + ml_score * 0.35
-    else:
-        final = weighted
-
-    # Disqualified stocks cap at SELL
-    if disqualified:
-        final = min(final, 30.0)
-
-    final = round(_clamp(final), 1)
-
-    # Signal
-    if final >= 75:    signal = "BUY"
-    elif final >= 60:  signal = "WATCH"
-    elif final >= 40:  signal = "HOLD"
-    else:              signal = "SELL"
-
+    final = _finish(weighted, 1.0, disqualified, ml_prob)
+    signal = signal_for(_finish(weighted, multiplier, disqualified, ml_prob))
     return final, signal, multiplier
 
 

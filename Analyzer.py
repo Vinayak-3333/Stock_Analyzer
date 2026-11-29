@@ -36,9 +36,6 @@ GMAIL_APP_PASSWORD  = os.environ.get("GMAIL_APP_PASSWORD", "")   # 16-char Gmail
 RECIPIENT_EMAIL     = os.environ.get("RECIPIENT_EMAIL", GMAIL_SENDER)
 EMAIL_SUBJECT_PREFIX = "[StockRadar IN]"
 
-# Only stocks scoring at least this are listed in the BUY/WATCH sections.
-MIN_SCORE = 60
-
 # Max stocks per email (ranked by score).
 MAX_STOCKS_PER_EMAIL = 12
 
@@ -50,9 +47,13 @@ REQUIRE_PROMOTER_BUY = False
 # ─────────────────────────────────────────────
 
 def build_email_body(results, analysis_time):
-    buys   = [r for r in results if r["signal"] == "BUY"   and r["score"] >= MIN_SCORE]
+    # Sections go by signal alone. A MIN_SCORE = 60 filter used to sit here; it
+    # could never bite while the score carried the regime multiplier (BUY/WATCH
+    # implied >= 60), and once the score went regime-neutral (DN-39) it would
+    # have silently dropped bull-regime WATCHes scoring 54.5-60.
+    buys   = [r for r in results if r["signal"] == "BUY"]
     sells  = [r for r in results if r["signal"] == "SELL"]
-    watch  = [r for r in results if r["signal"] == "WATCH" and r["score"] >= MIN_SCORE]
+    watch  = [r for r in results if r["signal"] == "WATCH"]
     holds  = [r for r in results if r["signal"] == "HOLD"]
 
     if REQUIRE_PROMOTER_BUY:
@@ -195,7 +196,7 @@ def build_email_body(results, analysis_time):
 
 
 def build_subject(results):
-    buys  = sum(1 for r in results if r["signal"] == "BUY"  and r["score"] >= MIN_SCORE)
+    buys  = sum(1 for r in results if r["signal"] == "BUY")
     sells = sum(1 for r in results if r["signal"] == "SELL")
     date_str = datetime.now().strftime("%a %d %b %Y")
     time_str = datetime.now().strftime("%H:%M")
