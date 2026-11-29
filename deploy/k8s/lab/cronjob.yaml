@@ -50,14 +50,16 @@ spec:
                 - name: TOKEN
                   valueFrom:
                     secretKeyRef: { name: stockradar-internal, key: INTERNAL_TRIGGER_TOKEN }
-              # email=false: the lab never emails (it has no Gmail secret
-              # either). -f turns a 401/5xx into a failed Job.
+              # email=true: this cluster is the live host since 2026-11-29
+              # (DN-40). The Gmail keys live in stockradar-secrets; without
+              # them send_gmail logs a failure and the run still completes.
+              # -f turns a 401/5xx into a failed Job.
               command: ["sh", "-c"]
               args:
                 - >-
                   curl -fsS --max-time 30 -X POST
                   -H "Authorization: Bearer $TOKEN"
-                  "http://stockradar-backend:8000/internal/run?email=false"
+                  "http://stockradar-backend:8000/internal/run?email=true"
               resources:
                 requests: { cpu: 10m, memory: 16Mi }
                 limits:   { memory: 32Mi }
@@ -91,14 +93,16 @@ spec:
                 - name: TOKEN
                   valueFrom:
                     secretKeyRef: { name: stockradar-internal, key: INTERNAL_TRIGGER_TOKEN }
-              # email=false: the lab never emails (it has no Gmail secret
-              # either). -f turns a 401/5xx into a failed Job.
+              # email=true: this cluster is the live host since 2026-11-29
+              # (DN-40). The Gmail keys live in stockradar-secrets; without
+              # them send_gmail logs a failure and the run still completes.
+              # -f turns a 401/5xx into a failed Job.
               command: ["sh", "-c"]
               args:
                 - >-
                   curl -fsS --max-time 30 -X POST
                   -H "Authorization: Bearer $TOKEN"
-                  "http://stockradar-backend:8000/internal/run?email=false"
+                  "http://stockradar-backend:8000/internal/run?email=true"
               resources:
                 requests: { cpu: 10m, memory: 16Mi }
                 limits:   { memory: 32Mi }

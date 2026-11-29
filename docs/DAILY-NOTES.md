@@ -59,6 +59,51 @@ future you) can pick up without re-deriving context.
 | [DN-37](#dn-37) | 2026-11-28 | Derive a sector index from NSE's sector/industry when NSE gives none; NSE's own index always wins |
 | [DN-38](#dn-38) | 2026-11-29 | Labels: final-only (exit bhavcopy + 2 sessions), NSE session calendar, IST-aware counting, split correction; versioned full recompute; IC dedups instead of excluding lab runs |
 | [DN-39](#dn-39) | 2026-11-29 | Regime multiplier moves the signal thresholds, not the score; signals unchanged, score regime-neutral |
+| [DN-40](#dn-40) | 2026-11-29 | The k3s VM becomes the live host (email on, tailnet-only); old e2-micro stays as an unemailed fallback; pins from `master` only |
+
+---
+
+## 2026-11-29 (cutover) — the k3s VM becomes live
+
+### Decisions
+
+#### <a id="dn-40"></a>DN-40 — The k3s VM is the live host
+User's call, 2026-11-29, answers recorded as given:
+- **Live = `stockradar-k8s`** (the k3s "lab"). `deploy/k8s/lab/` keeps its
+  name so commands and runbooks still work.
+- **Email on:** both deep-run CronJobs call `/internal/run?email=true`;
+  Gmail keys (`GMAIL_SENDER`, `GMAIL_APP_PASSWORD`, `RECIPIENT_EMAIL`) go
+  into the `stockradar-secrets` Secret, set by hand on the VM.
+- **Access stays tailnet-only** (`tailscale serve`, no Funnel) — the user
+  is the only user.
+- **Old e2-micro = fallback, unemailed.** Fact: it runs the 2026-10-27
+  `master` image, which predates `SCHEDULER_ENABLED`, so its 09:15/15:30
+  runs cannot be switched off by env; blanking `GMAIL_APP_PASSWORD` makes
+  its `send_gmail` fail at login, so no email leaves it. Its runs still
+  happen there, harmlessly. Not pulled to new code: the first run on new
+  code is heavy for 1 GB (full v2 label recompute, 45-day bhavcopy
+  gap-fill, ~400 `getSymbolData` calls).
+- **Pins come from `master` builds only.** Every pin is now a production
+  deploy and there is no separate test cluster. Risky changes get a
+  dry run on a lake copy (`deploy/k8s/lab/diag/`) first.
+- **Branches:** `alt-approach` merged to `master`; the VM's checkout
+  follows `master` from here.
+
+**Order matters (risk: two emails from two code versions):** blank the
+old VM's Gmail first, then add Gmail to the cluster. Next scheduled run:
+Mon 2026-11-30 09:15 IST.
+
+**What this costs (judgment):** the lab was the safety net — every
+change of the last month was dry-run or deployed there before live. That
+net is gone. Not decided: whether to rebuild a small test environment
+later; for now diag scripts on lake copies stand in.
+
+### Open
+- Verify the first emailed run on the cluster (a manual run, or Monday
+  09:15): one email, subject `Regime …`, caveat above the BUY list.
+- GCP trial ends 2027-01-23 — now covers the live host itself.
+- `docs/DEPLOYMENT.md` and `docs/k8s/PLAN.md` still describe the cluster
+  as a lab; update when convenient.
 
 ---
 

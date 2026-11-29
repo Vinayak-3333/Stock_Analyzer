@@ -1,4 +1,4 @@
-# ── Backend: FastAPI (scheduler disabled for the lab) ─────────────────────────
+# ── Backend: FastAPI (in-process scheduler off; CronJobs start runs) ──────────
 
 # SQLite runs + DuckDB lake + audit.log. local-path is k3s's built-in
 # provisioner: a directory on the node's disk, so this pins the pod to the node.
@@ -44,7 +44,7 @@ spec:
                 name: stockradar-secrets
           env:
             # No in-process 09:15/15:30 jobs: the CronJobs in cronjob.yaml
-            # start runs instead, with email off. The startup log says
+            # start runs instead, with email on (DN-40). The startup log says
             # "Scheduler started with no jobs".
             - { name: SCHEDULER_ENABLED, value: "false" }
             # Shared with the CronJobs in cronjob.yaml; enables /internal/run.

@@ -35,11 +35,11 @@ npm run dev        # Vite dev server on http://localhost:5173
 npm run build
 npm run lint       # ESLint (frontend only; no Python linter is configured)
 
-# Live VM (GCP e2-micro, on the VM): pull master's CI images, serve via Tailscale Funnel
-docker compose -f docker-compose.funnel.yml -f docker-compose.pull.yml up -d
-
-# k3s lab (on the lab VM, from deploy/k8s/lab): apply the pinned manifests
+# LIVE = the k3s VM stockradar-k8s (DN-40), from deploy/k8s/lab: apply the pinned manifests
 sudo k3s kubectl apply -k .      # every kubectl command needs -n stockradar
+
+# Fallback only: old GCP e2-micro (Gmail blanked, Funnel)
+docker compose -f docker-compose.funnel.yml -f docker-compose.pull.yml up -d
 
 # Optional Kafka + Zookeeper + Redis streaming stack
 docker compose up -d
@@ -75,7 +75,7 @@ FastAPI + APScheduler. Cron-fires the modular pipeline at 09:15 and 15:30 IST on
 
 *Re-audited 2026-10-29 (first audit 2026-07-23) against the live NSE API and lab runs. Re-verify before trusting — upstream endpoints change.*
 
-**Two speeds.** A **deep run** (Tier 1 + Tier 2, `pipeline.run_modular_analysis`) is a point-in-time snapshot at 09:15 / 15:30 IST. In between, the **intraday live refresh** (`core/live_refresh.py`, `POST /internal/refresh`, lab CronJob every 5 min 09:02–15:57, offset 2 min from the deep runs so it never races them) re-scores the latest run's ~400 stocks on live data into the one-row `live_snapshot` table, which `/api/latest` serves with `live.as_of`. The refresh recomputes price, every technical indicator and the technical factor (today's live bar), the regime multiplier, final score/signal and stop-loss/target; fundamental, institutional, sentiment, sector and risk factors stay from the deep run. It never writes `runs` or `raw_ohlcv`. On the live VM `INTERNAL_TRIGGER_TOKEN` is unset, so the route is 404 and only the twice-daily deep runs exist.
+**Two speeds.** A **deep run** (Tier 1 + Tier 2, `pipeline.run_modular_analysis`) is a point-in-time snapshot at 09:15 / 15:30 IST. In between, the **intraday live refresh** (`core/live_refresh.py`, `POST /internal/refresh`, k3s CronJob every 5 min 09:02–15:57, offset 2 min from the deep runs so it never races them) re-scores the latest run's ~400 stocks on live data into the one-row `live_snapshot` table, which `/api/latest` serves with `live.as_of`. The refresh recomputes price, every technical indicator and the technical factor (today's live bar), the regime multiplier, final score/signal and stop-loss/target; fundamental, institutional, sentiment, sector and risk factors stay from the deep run. It never writes `runs` or `raw_ohlcv`. On the old e2-micro fallback `INTERNAL_TRIGGER_TOKEN` is unset, so the route is 404 there.
 
 **Today's live bar** (`core/features/live_bar.py`, `with_live_bar`): every daily history — each stock's, NIFTY's for relative strength, and the regime's NIFTY/VIX — gets the current session's row replaced or appended from NSE's live quote, dated by **NSE's own timestamp** (never the wall clock, so no phantom bar after the close or on a holiday). Indicator windows keep their meaning; the last bar is "now". Spliced frames carry `attrs["live_bar"]` and `_store_ohlcv` drops that unfinished row so the forward-return labels only see completed sessions.
 
@@ -120,8 +120,8 @@ React 19 + Vite, essentially a single-component app in `src/App.jsx` with the da
 
 GitHub Actions (`.github/workflows/docker-images.yml`) builds backend + frontend images to ghcr.io on pushes to **`master`** (`:latest` + `:<sha>`) and **`alt-approach`** (`:<sha>` only); pushes that touch only docs, `*.md` or `deploy/k8s/**` don't build.
 
-- **Live** — GCP `e2-micro` (always free) running `docker-compose.funnel.yml` + `docker-compose.pull.yml`, pulling `master`'s `:latest`, public over Tailscale Funnel (DN-21/22). This is the only host with the scheduler and Gmail. Runbook: `docs/DEPLOYMENT.md` Part 2.
-- **Lab** — k3s on a separate GCP VM (DN-26), manifests in `deploy/k8s/lab/`, tailnet-only, no scheduler or Gmail (DN-27). Images are pinned by SHA in `kustomization.yaml`: push the code, wait for CI green, then push the pin as a **separate** commit (pushing both together tags the images under the pin commit's SHA).
+- **Live (since 2026-11-29, DN-40)** — k3s on the GCP VM `stockradar-k8s` (DN-26), manifests in `deploy/k8s/lab/` (directory name kept), **tailnet-only** (`tailscale serve`, never Funnel). In-process scheduler off; CronJobs fire the 09:15/15:30 runs with `email=true` and the 5-min intraday refresh. Gmail keys live in the `stockradar-secrets` Secret. Images are pinned by SHA in `kustomization.yaml` — **pin `master` builds only; every pin is a production deploy**. Push the code, wait for CI green, then push the pin as a **separate** commit (pushing both together tags the images under the pin commit's SHA). There is no separate test cluster any more: dry-run risky changes on a lake copy with `deploy/k8s/lab/diag/` scripts first.
+- **Fallback** — the old GCP `e2-micro` (`docker-compose.funnel.yml` + `docker-compose.pull.yml`, Funnel, DN-21/22), left running with its Gmail password blanked so only the cluster emails. It runs the 2026-10-27 `master` image, which ignores `SCHEDULER_ENABLED`, so its own 09:15/15:30 runs still happen there — harmless, unemailed. Don't `pull` it without reading DN-40 (first run on new code is heavy for 1 GB). Runbook: `docs/DEPLOYMENT.md` Part 2.
 - **Not deployment targets:** Vercel was dropped in DN-16 (a split frontend is cross-site and weakens the cookie posture), and `frontend/vercel.json`, `docker-compose.nas.yml`, `docker-compose.cloud.yml` (Caddy/Oracle, `docs/DEPLOYMENT.md` Part 3 — only worth it for a custom domain) and `start.bat` are leftovers from earlier topologies.
 
 ## Platform Notes

@@ -1,14 +1,19 @@
-# ── StockRadar IN — k3s lab cluster (stockradar-k8s VM) ───────────────────────
+# ── StockRadar IN — k3s cluster (stockradar-k8s VM) — the LIVE host ──────────
 #
 #   kubectl apply -k deploy/k8s/lab
 #
-# A learning cluster that runs ALONGSIDE the live `stockradar` VM, never
-# instead of it. Two rules keep it from interfering:
+# Was a learning lab beside the e2-micro live VM; since 2026-11-29 (DN-40)
+# it IS the live host. The directory keeps the name `lab` so existing
+# commands and runbooks still work. The old e2-micro stays up as a fallback
+# with its Gmail password blanked, so only this cluster emails.
 #
 #   * No in-process scheduler (SCHEDULER_ENABLED=false). The CronJobs in
-#     cronjob.yaml start the 09:15/15:30 runs with email=false.
-#   * No Gmail credentials. The secret below has none, so even a manual run
-#     triggered from the lab dashboard cannot send mail.
+#     cronjob.yaml start the 09:15/15:30 runs, with email=true.
+#   * Gmail credentials (GMAIL_SENDER / GMAIL_APP_PASSWORD / RECIPIENT_EMAIL)
+#     are keys in the stockradar-secrets Secret below. A manual run from the
+#     dashboard emails too.
+#   * Image pins come from `master` builds only: every pin is a production
+#     deploy now. Test on lake copies (deploy/k8s/lab/diag/) first.
 #
 # Reached over the tailnet only, never Funnel:
 #
@@ -19,7 +24,9 @@
 #
 #   kubectl -n stockradar create secret generic stockradar-secrets \
 #     --from-literal=OIDC_CLIENT_ID=... --from-literal=OIDC_CLIENT_SECRET=... \
-#     --from-literal=SESSION_SECRET=... --from-literal=ALLOWED_EMAILS=...
+#     --from-literal=SESSION_SECRET=... --from-literal=ALLOWED_EMAILS=... \
+#     --from-literal=GMAIL_SENDER=... --from-literal=GMAIL_APP_PASSWORD=... \
+#     --from-literal=RECIPIENT_EMAIL=...
 
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
